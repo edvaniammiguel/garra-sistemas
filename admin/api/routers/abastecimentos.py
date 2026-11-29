@@ -1140,6 +1140,32 @@ async def _registrar_nota(request, payload):
     itens, soma = await _validar_itens(itens_in, litros_total)
     data = _dt(n.get("data_hora"))
 
+    # (27/11/2026) A MESMA NOTA NÃO ENTRA DUAS VEZES — a regra acima só enxergava "mesmo posto + mesmo cupom".
+    # Escapava quando o posto vinha em branco ou escolhido diferente (cadastro repetido do mesmo posto).
+    # (a) mesmo cupom, mesmo dia e mesmos litros = a mesma nota, seja qual for o posto escolhido;
+    if cupom:
+        dup = await ajard_query(
+            """SELECT n.numero_cupom, COALESCE(f.nome, n.fornecedor_nome_lido, 'posto não informado') AS posto
+                 FROM operacional.abastecimento_notas n LEFT JOIN public.fornecedores f ON f.id = n.fornecedor_id
+                WHERE n.ativo = true AND n.numero_cupom = %s AND n.data::date = %s::date
+                  AND abs(COALESCE(n.litros_total, 0) - %s) < 0.01 LIMIT 1""",
+            (cupom, data, litros_total))
+        if dup:
+            raise HTTPException(status_code=409, detail=f"Esta nota já foi lançada: cupom {cupom}, {data:%d/%m/%Y}, "
+                                f"{litros_total:g} L ({dup[0]['posto']}). Nada foi gravado.")
+    # (b) mesmo equipamento, mesma data/hora informada e mesmos litros = o mesmo abastecimento (com ou sem cupom).
+    if n.get("data_hora"):
+        for eq, litros_it, _it in itens:
+            if _is_galao(eq):
+                continue
+            dup = await ajard_query(
+                """SELECT 1 AS x FROM operacional.abastecimentos
+                    WHERE ativo = true AND equipamento_id = %s AND data = %s AND abs(COALESCE(litros, 0) - %s) < 0.01 LIMIT 1""",
+                (eq["id"], data, litros_it))
+            if dup:
+                raise HTTPException(status_code=409, detail=f"Este abastecimento já foi lançado: {eq.get('codigo') or 'equipamento'}, "
+                                    f"{data:%d/%m/%Y %H:%M}, {litros_it:g} L. Nada foi gravado.")
+
     r = await ajard_query(
         """INSERT INTO operacional.abastecimento_notas
              (numero_cupom, fornecedor_id, fornecedor_nome_lido, cnpj_lido, data, combustivel, rubrica,

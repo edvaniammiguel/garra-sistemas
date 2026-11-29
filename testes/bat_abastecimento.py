@@ -48,6 +48,23 @@ def cupom_repetido():
     igual(_contador(), 2100.0, "contador depois do cupom recusado")
 
 
+@teste("Abastecimento", "a mesma nota não entra de novo trocando ou apagando o posto, nem o mesmo abastecimento sem cupom")
+def nota_repetida_outros_caminhos():
+    # (27/11/2026) a regra antiga só barrava "mesmo posto + mesmo cupom"
+    quando = (dt.datetime.now() - dt.timedelta(days=2)).strftime("%d/%m/%Y 08:00")       # a mesma data/hora da segunda nota
+    corpo = lambda nota, litros=100.0: {"nota": {**nota, "data_hora": quando, "combustivel": "DIESEL_S10", "litros_total": litros,
+                                                 "preco_litro": 6.0, "valor_total": round(litros * 6.0, 2)},
+                                        "itens": [{"equipamento_id": EST["eq"], "litros": litros, "leitura": 2100}]}
+    antes = sql1("select count(*) as n from operacional.abastecimentos where equipamento_id=$1::uuid and ativo", EST["eq"])["n"]
+    r = chamar("op1", "POST", "/operacional/api/abastecimentos/nota", corpo({"numero_cupom": "BAT" + TAG + "2"}))
+    status(r, 409, "mesmo cupom, dia e litros, sem posto")
+    assert "já foi lançad" in str(r[1]), f"a recusa não diz que a nota já foi lançada: {r[1]}"
+    status(chamar("op1", "POST", "/operacional/api/abastecimentos/nota", corpo({"numero_cupom": None, "fornecedor_id": EST["posto"]})), 409,
+           "mesmo equipamento, data/hora e litros, sem cupom")
+    igual(sql1("select count(*) as n from operacional.abastecimentos where equipamento_id=$1::uuid and ativo", EST["eq"])["n"], antes, "nada gravado nas recusas")
+    igual(_contador(), 2100.0, "contador não mexeu")
+
+
 @teste("Abastecimento", "leitura fora da sequência gera alerta e não move o contador")
 def fora_da_sequencia():
     r = status(_nota("BAT" + TAG + "3", 1800, 1), 200, "nota com leitura menor que a anterior")
