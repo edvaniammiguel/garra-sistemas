@@ -4277,9 +4277,9 @@ async function otsDoEquip(id, historico){
   await _tiposTrab();
   if (_otwin.eqId !== id) _otwin.sel = null;
   _otwin.eqId = id;
-  // (26/11/2026) true = Ordens Trabalho / Histórico (todos os estados) · false = Tarefas Pendentes (só abertas)
-  if (historico === true) _otwin.estados = new Set(['programada','aberta','em_andamento','aguardando_peca','concluida','cancelada']);
-  else if (historico === false || !_otwin.estados) _otwin.estados = new Set(['programada','aberta','em_andamento','aguardando_peca']);
+  // (30/11/2026) "Ordens Trabalho" e "Tarefas Pendentes" abrem a mesma janela com a ÚLTIMA escolha de filtro
+  // (gravada no navegador). O parâmetro historico não impõe mais o filtro. Sem escolha gravada: só as abertas.
+  if (!_otwin.estados) _otwLerFiltro();
   if (!_otwin.tipos) _otwin.tipos = null; // null = todos
   try {
     _otwin.ots = await mntFetch('/manutencao/api/ots?equipamento_id='+id);
@@ -4395,13 +4395,37 @@ function otwCtx(ev, id){
   m.style.top  = Math.min(ev.clientY, window.innerHeight-330)+'px';
   m.style.display = 'block';
 }
+// (30/11/2026) Filtro da janela de OTs gravado no navegador: estados marcados + tipos DESMARCADOS
+// (guardar os desmarcados faz um tipo criado depois já nascer marcado).
+const _OTW_ESTADOS = ['programada','aberta','em_andamento','aguardando_peca','concluida','cancelada'];
+function _otwLerFiltro(){
+  _otwin.estados = new Set(_OTW_ESTADOS.slice(0, 4));
+  _otwin.tipos = null;
+  try {
+    const j = JSON.parse(localStorage.getItem('garra_otw_filtro') || 'null');
+    if (!j) return;
+    const e = (Array.isArray(j.e) ? j.e : []).filter(x => _OTW_ESTADOS.includes(x));
+    if (e.length) _otwin.estados = new Set(e);
+    const fora = Array.isArray(j.x) ? j.x.map(String) : [];
+    if (fora.length) _otwin.tipos = new Set((_mntTiposTrab || []).map(t => String(t.codigo)).concat(['_sem']).filter(c => !fora.includes(c)));
+  } catch(e){}
+}
+function _otwGravarFiltro(){
+  try {
+    const todos = (_mntTiposTrab || []).map(t => String(t.codigo)).concat(['_sem']);
+    const fora = _otwin.tipos ? todos.filter(c => !_otwin.tipos.has(c)) : [];
+    localStorage.setItem('garra_otw_filtro', JSON.stringify({ e: [..._otwin.estados], x: fora }));
+  } catch(e){}
+}
 function otwFiltroEstado(v, on){
   if (on) _otwin.estados.add(v); else _otwin.estados.delete(v);
+  _otwGravarFiltro();
   renderJanelaOTs(); otwManterDrop('otw-de');
 }
 function otwFiltroTipo(cod, on){
   if (_otwin.tipos === null) _otwin.tipos = new Set(_mntTiposTrab.map(t=>t.codigo).concat(['_sem']));
   if (on) _otwin.tipos.add(cod); else _otwin.tipos.delete(cod);
+  _otwGravarFiltro();
   renderJanelaOTs(); otwManterDrop('otw-dt');
 }
 function otwManterDrop(elId){
@@ -4417,7 +4441,7 @@ function otwAbrir(){
 let _otVoltarEq = null;
 function otVoltarEquip(){
   if (!_otVoltarEq) return false;
-  const id = _otVoltarEq; _otVoltarEq = null; otsDoEquip(id, false); return true;
+  const id = _otVoltarEq; _otVoltarEq = null; otsDoEquip(id); return true;   // (30/11/2026) voltar da OT mantém o filtro da tela
 }
 function otwRepetir(){
   if (!_otwin.sel) { mostrarToast('Selecione uma OT para repetir', 'warn'); return; }
@@ -4484,6 +4508,7 @@ function otwNav(dir){
 function otwLimpar(){
   _otwin.estados = new Set(['programada','aberta','em_andamento','aguardando_peca','concluida','cancelada']);
   _otwin.tipos = null;
+  _otwGravarFiltro();   // (30/11/2026) limpar também vira a escolha gravada
   renderJanelaOTs();
 }
 
