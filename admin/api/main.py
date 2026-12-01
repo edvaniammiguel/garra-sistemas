@@ -870,6 +870,8 @@ from routers.rh import router as rh_router  # (15/11/2026) RH: colaboradores, fu
 app.include_router(rh_router)
 from routers.politica_acesso import router as politica_acesso_router  # (21/11/2026) política de acesso fora da empresa
 app.include_router(politica_acesso_router)
+from routers.mural_perguntas import router as mural_perguntas_router  # (01/12/2026) Mural: pergunta com resposta Sim/Não (presença, interesse) e relatório com o total
+app.include_router(mural_perguntas_router)
 from core.acesso_politica import MiddlewarePoliticaAcesso  # (21/11/2026) 403 da política sai com "modo_pessoal" (app não desloga)
 app.add_middleware(MiddlewarePoliticaAcesso)
 from routers.logs_sistema_consulta import router as logs_sistema_consulta_router  # (22/11/2026) página e consulta do log do sistema (só Master)

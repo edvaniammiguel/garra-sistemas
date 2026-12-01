@@ -38,6 +38,7 @@
 <link rel="manifest" href="/mobile/manifest.json"/>
 <link rel="icon" href="/static/icons/favicon.ico"/>
 <script src="/operacional/static/js/idb.js"></script>
+<script src="/operacional/static/js/pergunta-mural.js"></script><!-- (01/12/2026) Mural: pergunta Sim/Não na entrada -->
 <style>
 /* ── RESET & BASE ── */
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -2479,6 +2480,7 @@ function abrirPainelConta() {
       <!-- 2. MURAL -->
       <div style="padding:16px 20px;border-bottom:1px solid var(--border)">
         <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px">Mural</div>
+        <div id="mural-perguntas-mob"></div><!-- (01/12/2026) perguntas abertas: responder ou trocar a resposta -->
         <div id="mural-avisos-mob" style="margin-bottom:12px"><div style="font-size:12px;color:var(--muted);text-align:center">Carregando...</div></div>
         <button onclick="document.getElementById('modal-conta').remove();abrirCartilhaMobile()" style="width:100%;padding:11px;background:var(--blue);color:#fff;border:none;border-radius:8px;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">📖 Manual do colaborador</button>
       </div>
@@ -2546,6 +2548,7 @@ function abrirPainelConta() {
   carregarPrefsNotif();
   carregarMuralMobile();
   marcarMuralLido();
+  try { if (window.GarraPergunta) GarraPergunta.lista(document.getElementById('mural-perguntas-mob'), { token: _gpToken }); } catch(e) {}
   bioSuportada().then(ok => {
     const sec = document.getElementById('sec-bio-conta');
     if (sec && ok) { sec.style.display = 'block'; atualizarSwitchBio(); }
@@ -2563,6 +2566,7 @@ function _pintarBadgeAvatar() {
   try { if ('setAppBadge' in navigator) { _notifPendentes > 0 ? navigator.setAppBadge(_notifPendentes) : navigator.clearAppBadge(); } } catch(e) {}
 }
 function atualizarBadgeMural() {
+  muralPerguntaChecar();   // (01/12/2026) pergunta do Mural aberta e ainda sem resposta aparece na tela, para qualquer pessoa
   var token = localStorage.getItem('garra_token') || ''; if (!token) return;
   if (document.hidden) return;   // (11/11/2026) aba escondida não consulta — revalida ao voltar (visibilitychange)
   fetch('/api/mural/nao-lidos', {headers:{'Authorization':'Bearer '+token}})
@@ -2632,7 +2636,7 @@ function abrirLinkApp(link) {
       var gq = u.searchParams.get('guia'), tb = u.searchParams.get('tab') === 'logistica' || gq === 'logistica' ? 'logistica' : 'checklist';
       ir(tb === 'logistica' ? 'Log' : 'Check'); if (gq) carregarIframeChecklist(tb, 'guia=' + encodeURIComponent(gq));
     }
-    else if (u.pathname === '/mobile') { var a = u.searchParams.get('aba'); if (a) ir(a); var g = u.searchParams.get('guia'); if (g && window.guiaAbrir) setTimeout(function(){ guiaAbrir(g); }, 800); if (u.searchParams.get('conta')) setTimeout(abrirPainelConta, 300); }   // (05/11/2026) ?guia= abre o tour · (09/11/2026) ?conta=1 abre Minha conta (lembrete do Mural)
+    else if (u.pathname === '/mobile') { var a = u.searchParams.get('aba'); if (a) ir(a); var g = u.searchParams.get('guia'); if (g && window.guiaAbrir) setTimeout(function(){ guiaAbrir(g); }, 800); if (u.searchParams.get('conta')) setTimeout(abrirPainelConta, 300); var pq = u.searchParams.get('pergunta'); if (pq) muralPerguntaChecar(pq); }   // (05/11/2026) ?guia= abre o tour · (09/11/2026) ?conta=1 abre Minha conta (lembrete do Mural)
     else if (u.pathname.indexOf('/manutencao') === 0 || u.pathname.indexOf('/admin') === 0) { window.open(link, '_blank'); }
   } catch(e) {}
 }
@@ -2753,6 +2757,17 @@ function carregarMuralMobile() {
     .catch(function(){ el.innerHTML = '<div style="font-size:12px;color:var(--muted);text-align:center">Nenhum aviso no momento.</div>'; });
 }
 
+// (01/12/2026) Pergunta do Mural (Sim/Não): aparece ao entrar e ao voltar para o app; o link /mobile?pergunta=N abre a de número N
+function _gpToken(){ return localStorage.getItem('garra_token') || ''; }
+function muralPerguntaChecar(id) {
+  try {
+    if (!window.GarraPergunta || !_gpToken()) return;
+    if (!id && !window._gpLinkVisto) { window._gpLinkVisto = true; id = new URLSearchParams(location.search).get('pergunta');
+      if (id) { try { var u = new URL(location.href); u.searchParams.delete('pergunta'); history.replaceState(null, '', u.pathname + u.search); } catch(e) {} }   // o link vale uma vez: recarregar não reabre
+    }
+    GarraPergunta.checar(id ? { token: _gpToken, forcar: true, id: id } : { token: _gpToken });
+  } catch(e) {}
+}
 // (09/11/2026) confirmação de leitura do Mural
 function muralConfirmar(id, btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'Registrando…'; }

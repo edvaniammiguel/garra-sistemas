@@ -823,6 +823,7 @@
 <script src="js/app.js"></script>
 <script src="js/logistics.js"></script>
 <!-- (05/11/2026) Tour guiado "▶ Como fazer" (GarraGuia) — roteiros operador / gestor / logística -->
+<script src="/operacional/static/js/pergunta-mural.js"></script><!-- (01/12/2026) pergunta do Mural antes do checklist -->
 <script src="/operacional/static/js/guia.js"></script>
 <script src="/operacional/static/js/guias-checklist.js"></script>
 
@@ -905,6 +906,8 @@
           localStorage.setItem('garra_current_user', JSON.stringify(currentUser));
           // (09/11/2026) Alerta de segurança obrigatório: aparece ANTES do checklist e só libera após ✔ Li e entendi
           await muralAlertaAntesDoChecklist(API, data.token || token);
+          // (01/12/2026) pergunta/quiz do Mural marcada "Exigir antes do checklist": só segue depois da resposta. Falha de rede = não bloqueia.
+          try { if (window.GarraPergunta) await GarraPergunta.checar({ token: data.token || token, obrigatoria: true }); } catch (e) {}
           if (typeof _navigate === 'function') _navigate();
           return;
         }

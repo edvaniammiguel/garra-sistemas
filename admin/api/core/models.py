@@ -86,6 +86,7 @@ class MuralCreate(BaseModel):
     valido_ate: str = ""           # "AAAA-MM-DD" — depois dessa data some do painel (fica no histórico)
     bloqueia_checklist: bool = False  # (09/11/2026) alerta de segurança: aparece antes do checklist e só libera após "Li e entendi"
     audio_path: str = ""           # (09/11/2026) áudio curto da gestão explicando o card (POST /api/mural/audio)
+    assunto: str = "seguranca"     # (01/12/2026) "seguranca" (entra no relatório do PGR) ou "empresa" (comunicados gerais)
 
 class CartilhaBloco(BaseModel):
     ordem: int = 0

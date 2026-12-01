@@ -13,8 +13,8 @@
  * 4. Imagens/ícones: cache-first com limite de tamanho
  */
 
-const CACHE_NAME = 'garra-operacional-v32';   // (23/11/2026) clique na notificação no computador abre a tela de mesa, não o app
-const ASSETS_CACHE = 'garra-assets-v84';  // (23/11/2026) sino.js: clique na notificação do sistema
+const CACHE_NAME = 'garra-operacional-v33';   // (01/12/2026) Mural: pergunta Sim/Não na entrada do app
+const ASSETS_CACHE = 'garra-assets-v85';  // (01/12/2026) pergunta-mural.js novo; sino.js mostra a pergunta nas telas de mesa
 const OFFLINE_PAGE = '/operacional/offline.html';
 
 // Assets que devem sempre estar em cache (shell)
@@ -24,6 +24,7 @@ const PRECACHE_ASSETS = [
   '/operacional/static/sw.js',
   '/operacional/static/js/idb.js',
   '/operacional/static/js/offline-ui.js',
+  '/operacional/static/js/pergunta-mural.js',
   '/mobile/manifest.json',
   '/static/icons/favicon.ico',
   '/static/icons/icon-192.png',

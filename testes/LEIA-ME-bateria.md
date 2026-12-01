@@ -25,6 +25,8 @@ Precisa do servidor de teste no ar e do banco de teste. Padrões = laboratório 
 | `bat_compras.py` | OC: rascunho → solicitar → aprovar → enviar → receber; saldo só sobe na conferência do almoxarifado; cotação com dois fornecedores |
 | `bat_rh.py` | colaborador fictício no controle de férias; limites de férias e abono; vencimento de NR pelo catálogo; só o RH acessa |
 | `bat_base.py` | base comum: conexão, tokens, verificações, trava contra produção |
+| `bat_tela_filtro_ot.py` | TELA (abre o sistema num navegador, precisa do Playwright; sem ele é pulado): o filtro "Estado OT" e "Tipos Trabalho" da janela de OTs do equipamento guarda a última escolha pelas duas entradas do menu, ao recarregar e depois de "Limpar Filtro" (30/11/2026) |
+| `bat_mural_perguntas.py` | Mural › pergunta Sim/Não e quiz (01/12/2026): só quem publica cria; prazo vencido recusado; qualquer pessoa logada do público responde e troca até o prazo; uma resposta por pessoa; fora do público não vê nem responde; relatório (Sim, Não, sem resposta, total de pessoas); lançamento pela gestão com e sem login; quantidade; quiz (resposta certa escondida até responder, vale a primeira, retorno de acerto, percentual); assunto segurança/empresa no relatório mensal; depois do prazo o servidor recusa |
 | `rodar_bateria.py` | executor e relatório |
 
 ## Leitura do resultado

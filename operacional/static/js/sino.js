@@ -125,6 +125,13 @@
     st.textContent = { ativo: 'ativo neste computador', inativo: 'desativado', negado: 'bloqueado no navegador', nao: 'navegador sem suporte' }[e];
   }
 
+  // (01/12/2026) Pergunta do Mural (Sim/Não) ainda sem resposta aparece ao abrir a tela de mesa. Dentro do app (iframe) quem mostra é o app.
+  function perguntaDoMural() {
+    if (window.top !== window.self) return;
+    const ir = () => { try { window.GarraPergunta.checar({ token: cfg.token }); } catch (e) {} };
+    if (window.GarraPergunta) return ir();
+    const s = document.createElement('script'); s.src = '/operacional/static/js/pergunta-mural.js'; s.onload = ir; document.head.appendChild(s);
+  }
   function init(c) {
     cfg = c; tituloBase = document.title;
     if (!document.getElementById('gs-sino-css')) { const st = document.createElement('style'); st.id = 'gs-sino-css'; st.textContent = CSS; document.head.appendChild(st); }
@@ -144,6 +151,7 @@
     painel.querySelector('.push-cb').onchange = e => ligarPush(e.target.checked);
     sino.onclick = e => { e.stopPropagation(); const on = painel.classList.toggle('on'); if (on) { atualizar(true); montarRodape(); } };
     document.addEventListener('click', e => { if (painel.classList.contains('on') && !painel.contains(e.target)) painel.classList.remove('on'); });
+    perguntaDoMural();
     atualizar(false);
     clearInterval(timer); timer = setInterval(() => { if (!document.hidden) atualizar(painel.classList.contains('on')); }, 90000);   // (11/11/2026) aba escondida não consulta
     document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(painel.classList.contains('on')); });

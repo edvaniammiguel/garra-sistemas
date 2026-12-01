@@ -42,6 +42,8 @@ async def _garantir_mural_v2():
         "ALTER TABLE public.mural_avisos ADD COLUMN IF NOT EXISTS valido_ate DATE",
         "ALTER TABLE public.mural_avisos ADD COLUMN IF NOT EXISTS bloqueia_checklist BOOLEAN DEFAULT false",
         "ALTER TABLE public.mural_avisos ADD COLUMN IF NOT EXISTS audio_path TEXT DEFAULT ''",
+        # (01/12/2026) assunto do aviso: os já publicados ficam "seguranca" (histórico do PGR não muda)
+        "ALTER TABLE public.mural_avisos ADD COLUMN IF NOT EXISTS assunto TEXT DEFAULT 'seguranca'",
         """CREATE TABLE IF NOT EXISTS public.mural_confirmacoes (
                id SERIAL PRIMARY KEY,
                aviso_id INTEGER NOT NULL REFERENCES public.mural_avisos(id) ON DELETE CASCADE,
@@ -110,7 +112,7 @@ async def _avisos_visiveis(payload, ignorar_filtros=False):
     rows = await ajard_query(
         "SELECT a.id, a.titulo, a.mensagem, a.perfis, a.destinatario, a.criado_em, a.criado_por, "
         "       a.imagem_path, coalesce(a.exige_confirmacao,true) AS exige_confirmacao, a.valido_ate, "
-        "       coalesce(a.bloqueia_checklist,false) AS bloqueia_checklist, a.audio_path, "
+        "       coalesce(a.bloqueia_checklist,false) AS bloqueia_checklist, a.audio_path, coalesce(a.assunto,'seguranca') AS assunto, "
         "       (SELECT count(*) FROM public.mural_confirmacoes c WHERE c.aviso_id=a.id)::int AS confirmacoes, "
         "       (SELECT c.confirmado_em FROM public.mural_confirmacoes c WHERE c.aviso_id=a.id AND c.usuario_login=%s) AS confirmado_em "
         "FROM public.mural_avisos a WHERE a.ativo=true ORDER BY a.criado_em DESC",
@@ -141,6 +143,7 @@ async def _avisos_visiveis(payload, ignorar_filtros=False):
         result.append({
             "id": r["id"],
             "bloqueia_checklist": bool(r.get("bloqueia_checklist")),
+            "assunto": r.get("assunto") or "seguranca",
             "audio_path": aud,
             "audio_url": aud_url,
             "titulo": r["titulo"],
@@ -315,10 +318,15 @@ async def mural_audio(request: Request, payload=Depends(verificar_mural_publicar
 
 
 @router.get("/api/mural/relatorio")
-async def mural_relatorio(mes: str = "", payload=Depends(verificar_mural_publicar)):
+async def mural_relatorio(mes: str = "", assunto: str = "seguranca", payload=Depends(verificar_mural_publicar)):
     """(09/11/2026) Relatório mensal "Alertas de Segurança Garra": por aviso publicado no mês (com confirmação
-    exigida) → público, confirmados, %, pendentes; resumo (temas, média, colaboradores com 100%). Vai para o PGR."""
+    exigida) → público, confirmados, %, pendentes; resumo (temas, média, colaboradores com 100%). Vai para o PGR.
+    (01/12/2026) assunto = seguranca (padrão, o do PGR) | empresa | todos. Entram também as perguntas Sim/Não e os
+    quizzes do mês com o mesmo assunto (quem respondeu = "confirmou"; no quiz, o acerto)."""
     await _garantir_mural_v2()
+    assunto = (assunto or "seguranca").strip().lower()
+    if assunto not in ("seguranca", "empresa", "todos"):
+        raise HTTPException(status_code=400, detail="assunto inválido — use seguranca, empresa ou todos")
     try:
         ano, m = (mes or datetime.now().strftime("%Y-%m")).split("-")[:2]
         ano, m = int(ano), int(m)
@@ -329,7 +337,8 @@ async def mural_relatorio(mes: str = "", payload=Depends(verificar_mural_publica
     rows = await ajard_query(
         """SELECT * FROM public.mural_avisos
             WHERE coalesce(exige_confirmacao,true) AND criado_em >= %s AND criado_em < %s
-            ORDER BY criado_em""", (ini, fim)) or []
+              AND (%s = 'todos' OR coalesce(assunto,'seguranca') = %s)
+            ORDER BY criado_em""", (ini, fim, assunto, assunto)) or []
     avisos, por_pessoa = [], {}
     for r in rows:
         publico = await _publico_do_aviso(r)
@@ -345,6 +354,7 @@ async def mural_relatorio(mes: str = "", payload=Depends(verificar_mural_publica
             else:
                 pend.append({"nome": u["nome"], "perfil": u.get("perfil") or ""})
         avisos.append({
+            "tipo": "aviso", "assunto": r.get("assunto") or "seguranca",
             "id": r["id"], "titulo": r["titulo"], "criado_em": r["criado_em"].isoformat(), "criado_por": r.get("criado_por") or "",
             "perfis": (r.get("perfis") or "").strip() or "todos", "destinatario": (r.get("destinatario") or "").strip(),
             "ativo": bool(r.get("ativo")), "bloqueia_checklist": bool(r.get("bloqueia_checklist")),
@@ -352,17 +362,34 @@ async def mural_relatorio(mes: str = "", payload=Depends(verificar_mural_publica
             "publico": len(publico), "confirmados": len(confs), "pct": round(100 * len(confs) / len(publico)) if publico else 0,
             "confirmaram": confs, "pendentes": pend,
         })
+    # (01/12/2026) perguntas e quizzes do mês com o mesmo assunto contam como tema; responder = confirmar
+    from routers.mural_perguntas import perguntas_do_mes
+    for q in await perguntas_do_mes(ini, fim, assunto):
+        for c in q["confirmaram"] + q["pendentes"]:
+            pp = por_pessoa.setdefault(c["login"], {"nome": c["nome"], "perfil": c["perfil"], "total": 0, "confirmou": 0})
+            pp["total"] += 1
+            pp["confirmou"] += 1 if "quando" in c else 0
+        avisos.append(q)
+    avisos.sort(key=lambda a: a["criado_em"])
     pessoas = sorted(por_pessoa.values(), key=lambda x: x["nome"])
     for pp in pessoas:
         pp["pct"] = round(100 * pp["confirmou"] / pp["total"]) if pp["total"] else 0
     tot_pub = sum(a["publico"] for a in avisos); tot_conf = sum(a["confirmados"] for a in avisos)
     return {
-        "mes": f"{ano:04d}-{m:02d}", "gerado_em": datetime.now().isoformat(), "gerado_por": payload.get("nome", ""),
+        "mes": f"{ano:04d}-{m:02d}", "assunto": assunto, "gerado_em": datetime.now().isoformat(), "gerado_por": payload.get("nome", ""),
         "resumo": {"temas": len(avisos), "publico_total": tot_pub, "confirmacoes": tot_conf,
                    "pct_geral": round(100 * tot_conf / tot_pub) if tot_pub else 0,
                    "colaboradores": len(pessoas), "colaboradores_100": sum(1 for pp in pessoas if pp["total"] and pp["confirmou"] == pp["total"])},
         "avisos": avisos, "pessoas": pessoas,
     }
+
+
+def _assunto(v):
+    """(01/12/2026) seguranca | empresa — qualquer outro valor é recusado."""
+    a = (v or "seguranca").strip().lower()
+    if a not in ("seguranca", "empresa"):
+        raise HTTPException(status_code=400, detail="Assunto inválido — escolha Segurança ou Empresa")
+    return a
 
 
 def _valido_ate(dados):
@@ -381,11 +408,11 @@ async def criar_aviso_mural(dados: MuralCreate, payload=Depends(verificar_mural_
     await _garantir_mural_v2()
     row = await ajard_query(
         """INSERT INTO public.mural_avisos (titulo, mensagem, perfis, destinatario, criado_por, imagem_path, exige_confirmacao, valido_ate,
-                                            bloqueia_checklist, audio_path)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                            bloqueia_checklist, audio_path, assunto)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (dados.titulo, dados.mensagem, dados.perfis, dados.destinatario, payload.get("nome", ""),
          dados.imagem_path or "", bool(dados.exige_confirmacao), _valido_ate(dados),
-         bool(dados.bloqueia_checklist), dados.audio_path or ""), fetch="one"
+         bool(dados.bloqueia_checklist), dados.audio_path or "", _assunto(dados.assunto)), fetch="one"
     )
     novo_id = (row or {}).get("id")
     # (09/11/2026) publicou → sino/push para o público (igual a qualquer notificação); abre Minha conta
@@ -406,10 +433,10 @@ async def editar_aviso_mural(aviso_id: int, dados: MuralCreate, payload=Depends(
     await _garantir_mural_v2()
     await ajard_query(
         """UPDATE public.mural_avisos SET titulo=%s, mensagem=%s, perfis=%s, destinatario=%s,
-                  imagem_path=%s, exige_confirmacao=%s, valido_ate=%s, bloqueia_checklist=%s, audio_path=%s WHERE id=%s""",
+                  imagem_path=%s, exige_confirmacao=%s, valido_ate=%s, bloqueia_checklist=%s, audio_path=%s, assunto=%s WHERE id=%s""",
         (dados.titulo, dados.mensagem, dados.perfis, dados.destinatario,
          dados.imagem_path or "", bool(dados.exige_confirmacao), _valido_ate(dados),
-         bool(dados.bloqueia_checklist), dados.audio_path or "", aviso_id), fetch="none"
+         bool(dados.bloqueia_checklist), dados.audio_path or "", _assunto(dados.assunto), aviso_id), fetch="none"
     )
     return {"ok": True}
 
