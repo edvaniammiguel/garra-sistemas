@@ -144,3 +144,42 @@ def botoes_sem_funcao():
             if nome not in definidos and nome not in globais and nome not in nativos:
                 orfaos.append(f"{_rel(p)}:{linha} {nome}()")
     assert not orfaos, f"{len(orfaos)} chamada(s) sem função: " + "; ".join(orfaos[:10])
+
+
+# (02/12/2026) Dois componentes carregados na mesma página não podem definir o mesmo nome de estilo: o segundo muda o
+# desenho do primeiro em silêncio. Foi o que desmontou a janela "Respostas da pergunta" do Mural no Admin (o calendário
+# e a pergunta usavam ".gp-corpo").
+_RX_CLASSE = re.compile(r'(?<![\w/$])\.([a-zA-Z]\w*-[\w-]+)(?=[\w\s.,:#>+~\[\]="\'()*-]*\{\s*[a-z-]+\s*:\s*[^;{}]+[;}])')
+
+
+def _estilos_do_js(texto):
+    limpo = re.sub(r"\$\{[^}]*\}", "X", texto)
+    classes = set(_RX_CLASSE.findall(limpo))
+    ids = {i for i in re.findall(r"\.id\s*=\s*['\"]([\w-]+)['\"]", texto) if i.endswith("-css") or i.endswith("-style")}
+    return classes, ids
+
+
+@teste("Estrutura", "componentes da mesma página não repetem nome de estilo (um desmontaria a tela do outro)")
+def estilos_repetidos_entre_componentes():
+    por_nome = {}
+    for p in _arquivos(".js"):
+        por_nome.setdefault(os.path.basename(p), p)
+    ruins = set()
+    for h in _arquivos(".html"):
+        fila, vistos, defs = set(re.findall(r"([\w.-]+\.js)\b", _ler(h))), set(), {}
+        while fila:
+            n = fila.pop()
+            if n in vistos or n not in por_nome:
+                continue
+            vistos.add(n)
+            txt = _ler(por_nome[n])
+            defs[n] = _estilos_do_js(txt)
+            if n != "sw.js":                      # o sw.js só lista arquivos para guardar; não os carrega na página
+                fila |= set(re.findall(r"([\w.-]+\.js)\b", txt)) - vistos
+        nomes = sorted(defs)
+        for i, a in enumerate(nomes):
+            for b in nomes[i + 1:]:
+                rep = sorted((defs[a][0] & defs[b][0]) | (defs[a][1] & defs[b][1]))
+                if rep:
+                    ruins.add(f"{a} e {b} ({', '.join(rep[:6])}) em {_rel(h)}")
+    assert not ruins, "; ".join(sorted(ruins))
