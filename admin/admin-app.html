@@ -2369,7 +2369,8 @@ async function resetarTodasPermissoes(usuarioId, perfil) {
    CONTROLE DE ACESSO POR APARELHO E HORÁRIO (21/11/2026) — versão simples, dentro de Permissões › Pessoas:
    • Horário de acesso da empresa: um só (dias, início, fim), no topo da aba.
    • Ficha da pessoa: chave "Só em aparelho da empresa", chave "Só no horário de acesso" e
-     "Liberar fora do expediente" (campo de período padrão; dias inteiros; vence sozinho).
+     "Período especial" (campo de período padrão; dias inteiros; vence sozinho), que pode ser
+     "Liberar fora do expediente" ou, desde 02/12/2026, "Afastado" (férias, atestado, licença).
    • Aparelhos: cada aparelho é marcado uma vez e vale para todos os logins nele.
    Tudo salva no clique. A regra vale no servidor (core/acesso_politica.py).
 ══════════════════════════════════════════════ */
@@ -2433,16 +2434,30 @@ function acxLiberar(uid) {
     const de = document.getElementById('acx-lib-de'), ate = document.getElementById('acx-lib-ate'); if (!de || !ate) return;
     const p = (_acxDados || {}).pessoa || {};
     if ((de.value || '') === (p.liberado_de || '') && (ate.value || '') === (p.liberado_ate || '')) return;
-    acxPut(uid, { liberado_de: de.value, liberado_ate: ate.value },
-      de.value ? 'Liberado fora do expediente: ' + acxPeriodoBR(de.value, ate.value) : 'Liberação encerrada');
+    const tipo = (document.getElementById('acx-per-tipo') || {}).value || 'liberado';   // (02/12/2026) liberado | afastado
+    acxPut(uid, { liberado_de: de.value, liberado_ate: ate.value, periodo_tipo: tipo },
+      de.value ? (tipo === 'afastado' ? 'Afastado: ' : 'Liberado fora do expediente: ') + acxPeriodoBR(de.value, ate.value) : 'Período encerrado');
   }, 150);
 }
+// (02/12/2026) Trocar o tipo com o período já marcado grava na hora; sem período, vale quando os dias forem escolhidos.
+function acxTipoPeriodo(uid) {
+  const tipo = document.getElementById('acx-per-tipo').value, p = (_acxDados || {}).pessoa || {};
+  const dica = document.getElementById('acx-per-dica'); if (dica) dica.innerHTML = ACX_PER_DICA[tipo];
+  if (p.liberado_ate && tipo !== (p.periodo_tipo || 'liberado'))
+    acxPut(uid, { periodo_tipo: tipo }, (tipo === 'afastado' ? 'Afastado: ' : 'Liberado fora do expediente: ') + acxPeriodoBR(p.liberado_de, p.liberado_ate));
+}
+const ACX_PER_DICA = {
+  liberado: 'Nesses dias o acesso fica liberado o <b>dia inteiro</b>, mesmo fora do horário, e depois vence sozinho.',
+  afastado: 'Nesses dias o trabalho fica fechado o <b>dia inteiro</b>, em qualquer aparelho, mesmo com as chaves acima desligadas. Ficam o Mural, os avisos e o que é dela. Depois volta ao normal sozinho.'
+};
 const acxPeriodoBR = (de, ate) => (!de || de === ate) ? acxDataBR(ate) : acxDataBR(de) + ' a ' + acxDataBR(ate);
 function acxEtiquetas(uid) {
   const u = _acxUsers[uid] || {}, tag = (txt, bg, cor) => `<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;background:${bg};color:${cor};white-space:nowrap">${txt}</span>`;
   return (u.so_empresa ? tag('só aparelho da empresa', '#DBEAFE', '#1D4ED8') : '')
        + (u.so_horario ? tag('só no horário', '#DCFCE7', '#166534') : '')
-       + (u.liberado_ate ? tag('liberado ' + acxPeriodoBR(u.liberado_de, u.liberado_ate), '#FEF9C3', '#854D0E') : '');
+       + (u.liberado_ate ? (u.periodo_tipo === 'afastado'
+            ? tag('afastado até ' + acxDataBR(u.liberado_ate), '#E2E8F0', '#334155')
+            : tag('liberado ' + acxPeriodoBR(u.liberado_de, u.liberado_ate), '#FEF9C3', '#854D0E')) : '');
 }
 
 /* ── Pessoas: bloco de acesso na ficha ── */
@@ -2459,19 +2474,26 @@ function acxBlocoControle(uid, master) {
       <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:2px">Acesso — aparelho e horário</div>${corpo}</div>`;
   if (master) return sec('<div style="font-size:12px;color:var(--muted)">★ Master — nunca é bloqueado por aparelho nem por horário.</div>');
   const p = _acxDados.pessoa, hor = _acxHor ? `${_acxHor.inicio}–${_acxHor.fim}` : '';
-  const lib = p.liberado_ate;
+  const lib = p.liberado_ate, tipo = p.periodo_tipo || 'liberado';
   return sec(
     acxChave(uid, 'so_empresa', p.so_empresa, 'Só em aparelho da empresa', 'Ligada: o trabalho abre só nos aparelhos marcados como “Da empresa”. No celular pessoal, só Mural, avisos e o que é dela.')
     + acxChave(uid, 'so_horario', p.so_horario, 'Só no horário de acesso', `Ligada: o trabalho abre só no horário de acesso da empresa${hor ? ' (' + esc(hor) + ')' : ''}. Fora dele, só Mural, avisos e o que é dela.`)
     + `<div id="acx-liberar" style="margin-top:6px;padding-top:10px;border-top:1px dashed var(--border)">
-        <div style="font-size:14px;font-weight:700;color:var(--text)">Liberar fora do expediente</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:2px">Clique no campo e escolha o primeiro e o último dia (um dia só: clique nele duas vezes). Nesses dias o acesso fica liberado o <b>dia inteiro</b> e depois vence sozinho.</div>
+        <div style="font-size:14px;font-weight:700;color:var(--text)">Período especial</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px">Escolha o que vale no período e marque o primeiro e o último dia (um dia só: clique nele duas vezes).</div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">
-          <input type="text" id="acx-lib-periodo" data-periodo-de="acx-lib-de" data-periodo-ate="acx-lib-ate" placeholder="Escolher os dias" aria-label="Período liberado fora do expediente" style="${ACX_INP};width:230px"/>
+          <select id="acx-per-tipo" onchange="acxTipoPeriodo('${uid}')" aria-label="O que vale no período" style="${ACX_INP}">
+            <option value="liberado" ${tipo === 'liberado' ? 'selected' : ''}>Liberar fora do expediente</option>
+            <option value="afastado" ${tipo === 'afastado' ? 'selected' : ''}>Afastado (férias, atestado, licença)</option>
+          </select>
+          <input type="text" id="acx-lib-periodo" data-periodo-de="acx-lib-de" data-periodo-ate="acx-lib-ate" placeholder="Escolher os dias" aria-label="Dias do período" style="${ACX_INP};width:230px"/>
           <input type="hidden" id="acx-lib-de" value="${esc(p.liberado_de || '')}" onchange="acxLiberar('${uid}')"/>
           <input type="hidden" id="acx-lib-ate" value="${esc(p.liberado_ate || '')}" onchange="acxLiberar('${uid}')"/>
-          ${lib ? `<span style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;background:#FEF9C3;color:#854D0E">Liberado ${esc(acxPeriodoBR(p.liberado_de, lib))}</span>` : ''}
+          ${lib ? (tipo === 'afastado'
+              ? `<span style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;background:#E2E8F0;color:#334155">Afastado ${esc(acxPeriodoBR(p.liberado_de, lib))}</span>`
+              : `<span style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;background:#FEF9C3;color:#854D0E">Liberado ${esc(acxPeriodoBR(p.liberado_de, lib))}</span>`) : ''}
         </div>
+        <div id="acx-per-dica" style="font-size:12px;color:var(--muted);margin-top:6px">${ACX_PER_DICA[tipo]}</div>
       </div>`);
 }
 

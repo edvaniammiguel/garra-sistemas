@@ -14,7 +14,7 @@
  */
 
 const CACHE_NAME = 'garra-operacional-v33';   // (01/12/2026) Mural: pergunta Sim/Não na entrada do app
-const ASSETS_CACHE = 'garra-assets-v85';  // (01/12/2026) pergunta-mural.js novo; sino.js mostra a pergunta nas telas de mesa
+const ASSETS_CACHE = 'garra-assets-v86';  // (02/12/2026) pergunta-mural.js: popup de entrada não aparece para quem está afastado
 const OFFLINE_PAGE = '/operacional/offline.html';
 
 // Assets que devem sempre estar em cache (shell)

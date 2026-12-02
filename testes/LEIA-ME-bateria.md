@@ -27,6 +27,7 @@ Precisa do servidor de teste no ar e do banco de teste. Padrões = laboratório 
 | `bat_base.py` | base comum: conexão, tokens, verificações, trava contra produção |
 | `bat_tela_filtro_ot.py` | TELA (abre o sistema num navegador, precisa do Playwright; sem ele é pulado): o filtro "Estado OT" e "Tipos Trabalho" da janela de OTs do equipamento guarda a última escolha pelas duas entradas do menu, ao recarregar e depois de "Limpar Filtro" (30/11/2026) |
 | `bat_mural_perguntas.py` | Mural › pergunta Sim/Não e quiz (01/12/2026): só quem publica cria; prazo vencido recusado; qualquer pessoa logada do público responde e troca até o prazo; uma resposta por pessoa; fora do público não vê nem responde; relatório (Sim, Não, sem resposta, total de pessoas); lançamento pela gestão com e sem login; quantidade; quiz (resposta certa escondida até responder, vale a primeira, retorno de acerto, percentual); assunto segurança/empresa no relatório mensal; depois do prazo o servidor recusa |
+| `bat_afastamento.py` | Acesso › Período especial (02/12/2026): "Afastado" fecha o trabalho no período em qualquer aparelho, mesmo com as chaves desligadas, e mantém Mural e Histórico; mensagem no tom de descanso com a data; o mesmo período como "Liberar fora do expediente" não bloqueia; vence sozinho; período futuro não bloqueia; Master não pode ser afastado; pergunta do Mural não vira popup para quem está afastado |
 | `rodar_bateria.py` | executor e relatório |
 
 ## Leitura do resultado

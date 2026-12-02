@@ -82,7 +82,8 @@
     var agora = Date.now();
     if (!o.forcar && !o.obrigatoria && agora - _ultima < 60000) return Promise.resolve(0);   // a tela chama a cada volta ao app; o servidor não precisa ouvir todas
     _ultima = agora;
-    return api(o.token, '/minhas').then(function (lista) {
+    // (02/12/2026) popup de entrada pede com entrada=1: quem está afastado recebe lista vazia (vê só no Mural)
+    return api(o.token, (o.id || o.forcar) ? '/minhas' : '/minhas?entrada=1').then(function (lista) {
       var fila;
       if (o.id) fila = lista.filter(function (p) { return String(p.id) === String(o.id); });
       else if (o.obrigatoria) fila = lista.filter(function (p) { return !p.minha && p.bloqueia_checklist; });

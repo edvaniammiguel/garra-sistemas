@@ -172,11 +172,17 @@ def _ler_resposta(d):
 
 # ─── Para QUALQUER pessoa logada (mesmo sem nenhum módulo) ────────────────────────────────────────────
 @router.get("/api/mural-perguntas/minhas")
-async def minhas_perguntas(payload=Depends(verificar_token)):
+async def minhas_perguntas(entrada: int = 0, payload=Depends(verificar_token)):
     """Perguntas abertas (ativas e dentro do prazo) que são para mim, com a minha resposta, se já dei.
-    É o que o aplicativo consulta ao entrar para mostrar a pergunta na tela."""
+    É o que o aplicativo consulta ao entrar para mostrar a pergunta na tela.
+    (02/12/2026) entrada=1 é a consulta do POPUP: para quem está afastado (férias, atestado) vem vazia — a pergunta
+    continua em Minha conta › Mural, mas não salta na tela de quem está de descanso."""
     await _garantir()
     login, perfil = _login_de(payload), payload.get("perfil", "")
+    if entrada:
+        from core.acesso_politica import esta_afastado
+        if await esta_afastado(login):
+            return []
     rows = await ajard_query(
         f"""SELECT p.*, r.resposta AS r_resposta, r.quantidade AS r_quantidade, r.respondido_em AS r_quando
               FROM public.mural_perguntas p

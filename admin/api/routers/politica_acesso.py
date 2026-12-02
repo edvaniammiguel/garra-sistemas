@@ -3,7 +3,7 @@
 Tudo restrito ao perfil admin (Master). A regra vive em core.acesso_politica. Tudo salva no clique.
   GET/PUT  /acesso/config                     horário de acesso da empresa (um só: dias, início, fim)
   GET      /acesso/usuarios                   lista: chaves de cada pessoa, liberação, nº de aparelhos
-  GET/PUT  /acesso/usuario/{uid}              ficha — PUT parcial: so_empresa, so_horario, liberado_de + liberado_ate
+  GET/PUT  /acesso/usuario/{uid}              ficha — PUT parcial: so_empresa, so_horario, liberado_de + liberado_ate, periodo_tipo
   GET      /acesso/aparelhos                  aparelhos (um por aparelho, com quem já entrou nele)
   PUT      /acesso/dispositivo/{id}           classificar / dar nome — vale para o APARELHO (todos os logins nele)
   POST     /acesso/dispositivo/{id}/revogar   e /reativar — idem
@@ -75,14 +75,16 @@ def _pessoa_json(p):
     de, ate = (p.get("liberado_de"), p.get("liberado_ate")) if p else (None, None)
     vale = bool(ate and ate >= hoje())                       # período que já passou não aparece mais
     return {"so_empresa": bool(p and p["so_empresa"]), "so_horario": bool(p and p["so_horario"]),
-            "liberado_de": str(de or ate) if vale else None, "liberado_ate": str(ate) if vale else None}
+            "liberado_de": str(de or ate) if vale else None, "liberado_ate": str(ate) if vale else None,
+            # (02/12/2026) o que o período significa: 'liberado' (fora do expediente) ou 'afastado' (férias, atestado)
+            "periodo_tipo": ((p.get("periodo_tipo") if p else None) or "liberado") if vale else "liberado"}
 
 
 @router.get("/acesso/usuarios")
 async def acesso_usuarios(payload=Depends(verificar_admin)):
     await garantir_tabelas_acesso()
     rows = await ajard_query("""
-        SELECT u.id, u.login, u.nome, u.perfil, p.so_empresa, p.so_horario, p.liberado_de, p.liberado_ate,
+        SELECT u.id, u.login, u.nome, u.perfil, p.so_empresa, p.so_horario, p.liberado_de, p.liberado_ate, p.periodo_tipo,
                (SELECT count(*) FROM public.acesso_dispositivos d WHERE d.usuario_id=u.id AND d.ativo AND d.substituido_por IS NULL) AS aparelhos
           FROM public.usuarios_garra u
           LEFT JOIN public.acesso_pessoa p ON p.usuario_id=u.id
@@ -96,7 +98,7 @@ async def acesso_usuarios(payload=Depends(verificar_admin)):
 async def acesso_usuario(uid: str, payload=Depends(verificar_admin)):
     await garantir_tabelas_acesso()
     await _login_de(uid)
-    p = await ajard_query("SELECT so_empresa, so_horario, liberado_de, liberado_ate FROM public.acesso_pessoa WHERE usuario_id=%s",
+    p = await ajard_query("SELECT so_empresa, so_horario, liberado_de, liberado_ate, periodo_tipo FROM public.acesso_pessoa WHERE usuario_id=%s",
                           (uid,), fetch="one")
     disps = await ajard_query("""SELECT d.id, d.classificacao, d.apelido, d.user_agent, (d.credential_id IS NOT NULL) AS biometria,
                                         d.criado_em, d.ultimo_uso, d.ativo, d.revogado_em,
@@ -110,13 +112,21 @@ async def acesso_usuario(uid: str, payload=Depends(verificar_admin)):
 
 @router.put("/acesso/usuario/{uid}")
 async def acesso_usuario_salvar(uid: str, request: Request, payload=Depends(verificar_admin)):
-    """PUT parcial: so_empresa, so_horario (chaves) e o período liberado_de + liberado_ate ("Liberar fora do
-    expediente"; os dois vazios = sem liberação)."""
+    """PUT parcial: so_empresa, so_horario (chaves), o período liberado_de + liberado_ate (os dois vazios = sem
+    período) e periodo_tipo: 'liberado' ("Liberar fora do expediente") ou 'afastado' (férias, atestado, licença)."""
     await garantir_tabelas_acesso()
     login = await _login_de(uid)
     d = await request.json()
-    p = await ajard_query("SELECT so_empresa, so_horario, liberado_de, liberado_ate FROM public.acesso_pessoa WHERE usuario_id=%s",
-                          (uid,), fetch="one") or {"so_empresa": False, "so_horario": False, "liberado_de": None, "liberado_ate": None}
+    p = await ajard_query("SELECT so_empresa, so_horario, liberado_de, liberado_ate, periodo_tipo FROM public.acesso_pessoa WHERE usuario_id=%s",
+                          (uid,), fetch="one") or {"so_empresa": False, "so_horario": False, "liberado_de": None, "liberado_ate": None, "periodo_tipo": "liberado"}
+    if "periodo_tipo" in d:      # (02/12/2026)
+        tipo = str(d.get("periodo_tipo") or "").strip().lower()
+        if tipo not in ("liberado", "afastado"):
+            raise HTTPException(status_code=400, detail="Tipo de período inválido — escolha Liberar fora do expediente ou Afastado")
+        alvo = await ajard_query("SELECT perfil FROM public.usuarios_garra WHERE id=%s", (uid,), fetch="one")
+        if tipo == "afastado" and (alvo or {}).get("perfil", "").lower() == "admin":
+            raise HTTPException(status_code=400, detail="Perfil Master nunca é bloqueado — não dá para marcar como afastado")
+        p["periodo_tipo"] = tipo
     if "so_empresa" in d:
         p["so_empresa"] = bool(d["so_empresa"])
     if "so_horario" in d:
@@ -136,12 +146,12 @@ async def acesso_usuario_salvar(uid: str, request: Request, payload=Depends(veri
         else:
             p["liberado_de"] = p["liberado_ate"] = None
     await ajard_query("""
-        INSERT INTO public.acesso_pessoa (usuario_id, so_empresa, so_horario, liberado_de, liberado_ate, atualizado_em, atualizado_por)
-        VALUES (%s,%s,%s,%s,%s,now(),%s)
+        INSERT INTO public.acesso_pessoa (usuario_id, so_empresa, so_horario, liberado_de, liberado_ate, periodo_tipo, atualizado_em, atualizado_por)
+        VALUES (%s,%s,%s,%s,%s,%s,now(),%s)
         ON CONFLICT (usuario_id) DO UPDATE SET so_empresa=EXCLUDED.so_empresa, so_horario=EXCLUDED.so_horario,
-               liberado_de=EXCLUDED.liberado_de, liberado_ate=EXCLUDED.liberado_ate,
+               liberado_de=EXCLUDED.liberado_de, liberado_ate=EXCLUDED.liberado_ate, periodo_tipo=EXCLUDED.periodo_tipo,
                atualizado_em=now(), atualizado_por=EXCLUDED.atualizado_por""",
-        (uid, p["so_empresa"], p["so_horario"], p["liberado_de"], p["liberado_ate"], _quem(payload)), fetch="none")
+        (uid, p["so_empresa"], p["so_horario"], p["liberado_de"], p["liberado_ate"], p.get("periodo_tipo") or "liberado", _quem(payload)), fetch="none")
     limpar_cache(login)
     return {"ok": True}
 

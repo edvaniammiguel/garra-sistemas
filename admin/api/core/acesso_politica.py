@@ -7,8 +7,11 @@ Um login só por pessoa. Três coisas, e nada mais:
   3. Na pessoa (acesso_pessoa) → duas chaves e uma liberação:
        so_empresa   : trabalho só em aparelho da empresa; em outro aparelho, só o pessoal.
        so_horario   : trabalho só dentro do horário de acesso; fora dele, só o pessoal.
-       liberado_de / liberado_ate : "Liberar fora do expediente" — nesse período (dias inteiros, inclusive)
-                      o horário não vale.
+       liberado_de / liberado_ate : o PERÍODO ESPECIAL da pessoa (dias inteiros, inclusive; vence sozinho).
+       periodo_tipo (02/12/2026)  : o que o período significa —
+                      'liberado' = "Liberar fora do expediente": nesses dias o horário não vale;
+                      'afastado' = férias, atestado, licença: nesses dias o trabalho fecha o dia inteiro, em
+                                   qualquer aparelho, mesmo com as duas chaves desligadas. Fica só "o pessoal".
      "O pessoal" = Mural, avisos e os módulos de MODULOS_PESSOAIS (dado da própria pessoa).
 
 Quem não tem chave ligada funciona como sempre. Perfil admin (Master) nunca é bloqueado. Aparelho REVOGADO
@@ -78,6 +81,7 @@ CREATE TABLE IF NOT EXISTS public.acesso_pessoa (
     atualizado_por TEXT
 );
 ALTER TABLE public.acesso_pessoa ADD COLUMN IF NOT EXISTS liberado_de DATE;
+ALTER TABLE public.acesso_pessoa ADD COLUMN IF NOT EXISTS periodo_tipo TEXT NOT NULL DEFAULT 'liberado';
 CREATE TABLE IF NOT EXISTS public.acesso_log (
     id BIGSERIAL PRIMARY KEY,
     em TIMESTAMPTZ DEFAULT now(),
@@ -166,9 +170,14 @@ async def _dados_usuario(login: str):
                           (login, login), fetch="one")
     dados = {"usuario": u, "pessoa": None}
     if u:
-        p = await ajard_query("SELECT so_empresa, so_horario, liberado_de, liberado_ate FROM public.acesso_pessoa WHERE usuario_id=%s",
-                              (u["id"],), fetch="one")
-        if p and (p["so_empresa"] or p["so_horario"]):
+        try:
+            p = await ajard_query("SELECT so_empresa, so_horario, liberado_de, liberado_ate, periodo_tipo FROM public.acesso_pessoa WHERE usuario_id=%s",
+                                  (u["id"],), fetch="one")
+        except Exception:      # coluna nova ainda não criada: segue como antes
+            p = await ajard_query("SELECT so_empresa, so_horario, liberado_de, liberado_ate FROM public.acesso_pessoa WHERE usuario_id=%s",
+                                  (u["id"],), fetch="one")
+        # (02/12/2026) período de afastamento vale mesmo com as duas chaves desligadas
+        if p and (p["so_empresa"] or p["so_horario"] or (p.get("periodo_tipo") == "afastado" and p.get("liberado_ate"))):
             dados["pessoa"] = p
     _cache_usr[login] = (_time.time(), dados)
     return dados
@@ -216,17 +225,30 @@ def dentro_do_horario(horario: dict, momento: datetime = None) -> bool:
     return momento.isoweekday() in dias and _hm(horario["inicio"]) <= h < _hm(horario["fim"])
 
 
-def liberado(pessoa: dict, momento: datetime = None) -> bool:
-    """'Liberar fora do expediente': vale o dia inteiro, de liberado_de a liberado_ate (inclusive)."""
+def _no_periodo(pessoa: dict, momento: datetime = None) -> bool:
+    """O dia está dentro do período especial da pessoa (de liberado_de a liberado_ate, inclusive)."""
     de, ate = _dia((pessoa or {}).get("liberado_de")), _dia((pessoa or {}).get("liberado_ate"))
     dia = (momento or agora()).date()
     return bool(ate and dia <= ate and (not de or de <= dia))
+
+
+def liberado(pessoa: dict, momento: datetime = None) -> bool:
+    """'Liberar fora do expediente': vale o dia inteiro, de liberado_de a liberado_ate (inclusive).
+    (02/12/2026) Só quando o período é do tipo 'liberado' — período de afastamento nunca libera."""
+    return (pessoa or {}).get("periodo_tipo", "liberado") != "afastado" and _no_periodo(pessoa, momento)
+
+
+def afastado(pessoa: dict, momento: datetime = None) -> bool:
+    """(02/12/2026) Férias, atestado, licença: período do tipo 'afastado' em vigor — dia inteiro."""
+    return (pessoa or {}).get("periodo_tipo") == "afastado" and _no_periodo(pessoa, momento)
 
 
 def decidir(modulo: str, pessoa: dict, disp: dict, horario: dict, momento: datetime = None):
     """Regra pura (testável sem banco). Retorna (permitido, motivo)."""
     if modulo in MODULOS_PESSOAIS:
         return True, ""
+    if afastado(pessoa, momento):                       # (02/12/2026) vale em qualquer aparelho e horário
+        return False, "afastado"
     if pessoa.get("so_empresa") and (not disp or disp.get("classificacao") != "corporativo"):
         return False, "aparelho pessoal" if disp and disp.get("classificacao") == "pessoal" else "aparelho não classificado"
     if pessoa.get("so_horario") and not liberado(pessoa, momento) and not dentro_do_horario(horario, momento):
@@ -313,12 +335,18 @@ _FAIXA = {
     "aparelho pessoal": ("Este é seu celular pessoal.", "As telas de gestão abrem no aparelho da empresa. Por aqui: Mural, avisos e o que for do seu dia a dia."),
     "aparelho não classificado": ("Este aparelho ainda não está cadastrado.", "As telas de gestão abrem no aparelho da empresa. Peça à administração para marcar este aparelho, se ele for da empresa."),
     "aparelho revogado": ("Aparelho desligado do sistema.", "Fale com a administração."),
+    # (02/12/2026) afastamento (férias, atestado, licença): mesmo tom de descanso; {ate} = último dia do período.
+    # A palavra "afastado" NÃO aparece para a pessoa (pedido da Edvania) — fica só como motivo interno e no Admin.
+    "afastado": ("Bom descanso!", "Aproveite este tempo para descansar e se cuidar. Até {ate}, o trabalho fica por nossa conta. Por aqui continuam o Mural e os seus avisos."),
 }
 
 
-def _faixa(motivo):
+def _faixa(motivo, pessoa=None):
     t = _FAIXA.get(motivo)
-    return {"titulo": t[0], "aviso": t[1]} if t else {}
+    if not t:
+        return {}
+    ate = _dia((pessoa or {}).get("liberado_ate"))
+    return {"titulo": t[0], "aviso": t[1].replace("{ate}", ate.strftime("%d/%m") if ate else "o fim do período")}
 
 
 def _texto_negado(motivo, detalhe=None):
@@ -326,6 +354,8 @@ def _texto_negado(motivo, detalhe=None):
         return "Bom descanso! Seu expediente terminou — esta parte volta no próximo turno."
     if motivo in ("aparelho pessoal", "aparelho não classificado"):
         return "Este aparelho não é da empresa. As telas de gestão abrem no aparelho da empresa."
+    if motivo == "afastado":
+        return "Bom descanso! Esta parte volta a abrir quando você retornar."
     if motivo in _FAIXA:
         return " ".join(_FAIXA[motivo])
     return detalhe or "Acesso não liberado agora."
@@ -444,7 +474,7 @@ async def modo_acesso(login: str, disp_id) -> dict:
         ok, motivo = decidir("", pessoa, disp, await ler_horario())
         if ok:
             return {"modo": "trabalho"}
-        return {"modo": "pessoal", "motivo": motivo, **_faixa(motivo)}
+        return {"modo": "pessoal", "motivo": motivo, **_faixa(motivo, pessoa)}
     except Exception as e:
         print("acesso_politica: falha ao calcular o modo:", e)
         return {"modo": "trabalho"}
@@ -473,11 +503,23 @@ async def estado_aviso(usuario: dict) -> str:
         if (usuario.get("perfil") or "").lower() == "admin":
             return "normal"
         pessoa = (await _dados_usuario(usuario.get("login") or ""))["pessoa"]
+        if pessoa and afastado(pessoa):          # (02/12/2026) afastado: aviso fica na lista, sem push
+            return "fora"
         if pessoa and pessoa.get("so_horario") and not liberado(pessoa) and not dentro_do_horario(await ler_horario()):
             return "fora"
         return "normal"
     except Exception:
         return "normal"
+
+
+async def esta_afastado(login: str) -> bool:
+    """(02/12/2026) A pessoa está num período de afastamento hoje? Master nunca. Erro = não."""
+    try:
+        dados = await _dados_usuario(login)
+        u, pessoa = dados["usuario"], dados["pessoa"]
+        return bool(u and (u.get("perfil") or "").lower() != "admin" and pessoa and afastado(pessoa))
+    except Exception:
+        return False
 
 
 async def aviso_so_corporativo(usuario: dict, modulo) -> bool:
