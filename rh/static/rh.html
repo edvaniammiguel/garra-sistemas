@@ -123,6 +123,7 @@ table.t td{padding:6px;border-bottom:1px solid #EEF2F7;vertical-align:middle}
   <button data-t="pnr" onclick="tela('pnr')">Painel de NRs</button>
   <button data-t="aniv" onclick="tela('aniv')" id="bt-aniv" style="display:none">Aniversariantes</button>
   <button data-t="fer" onclick="tela('fer')" id="bt-fer" style="display:none">Férias</button>
+  <button data-t="com" onclick="tela('com')" id="bt-com" style="display:none">Comissões</button><!-- (02/12/2026) só para quem tem "RH — Fechamento mensal" -->
   <button data-t="par" onclick="tela('par')" id="bt-par" style="display:none">Parametrizar</button>
   <button class="so-emb" onclick="guiaMenu(event)" title="Como fazer (demonstração)" style="margin-left:auto;color:#16A34A">▶ Como fazer</button>
 </div>
@@ -189,6 +190,9 @@ table.t td{padding:6px;border-bottom:1px solid #EEF2F7;vertical-align:middle}
   <div class="painel" style="padding:8px 12px;overflow:auto"><div id="fe-corpo"><div class="muted">Carregando…</div></div></div>
   <div class="hint" style="margin-top:6px" id="fe-rodape"></div>
 </section>
+
+<!-- (02/12/2026) Comissões — conferência do mês por operador. Tudo desta tela está em /operacional/static/js/rh-comissoes.js -->
+<section class="tela" id="t-com"><div id="com-corpo"></div></section>
 
 <section class="tela" id="t-par">
   <div class="grid" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:start">
@@ -268,6 +272,9 @@ async function iniciar(){
   document.getElementById('eu').textContent = (EU.nome || '') + (EU.pode_rh ? ' · RH completo' : ' · só NRs');
   if (!EU.pode_rh) _aba = 'nrs';   // quem só vê NRs abre a ficha direto nelas
   if (EU.pode_rh) { document.getElementById('bt-aniv').style.display = ''; document.getElementById('bt-fer').style.display = ''; document.getElementById('bt-par').style.display = ''; document.getElementById('acoes-lista').style.display = 'flex'; }
+  // (02/12/2026) Comissões e aba Remuneração: só para quem tem a permissão por pessoa "RH — Fechamento mensal"
+  try { EU.pode_fech = !!(await api('/rh/api/comissoes/eu')).pode; } catch(e){ EU.pode_fech = false; }
+  if (EU.pode_fech) document.getElementById('bt-com').style.display = '';
   await carregarOpcoes();
   await carregarLista();
 }
@@ -284,6 +291,7 @@ function tela(t){
   if (t === 'par') carregarPar();
   if (t === 'aniv') carregarAniv();
   if (t === 'fer') carregarFerias();
+  if (t === 'com') RhComissoes.abrir();
 }
 
 /* ══ LISTA ══ */
@@ -311,7 +319,7 @@ function desenharLista(){
 
 /* ══ FICHA ══ */
 const ABAS = [
-  ['dados', 'Dados'], ['funcao', 'Função e HH', 1], ['nrs', 'NRs e treinamentos'], ['ead', 'Plataformas EAD', 1], ['comissoes', 'Comissões', 1, 1], ['docs', 'Documentos'], ['fam', 'Família', 1],
+  ['dados', 'Dados'], ['funcao', 'Função e HH', 1], ['nrs', 'NRs e treinamentos'], ['ead', 'Plataformas EAD', 1], ['rem', 'Remuneração', 'fech'], ['docs', 'Documentos'], ['fam', 'Família', 1],
 ];
 /* ══ FÉRIAS (19/11/2026) — só RH completo ══
    O servidor calcula os períodos pela data de admissão. Aqui: lista por prazo, programar/registrar férias,
@@ -543,7 +551,7 @@ function desenharFicha(){
     + '<div class="muted" style="font-size:12px">' + (f.apelido && f.apelido !== f.nome ? '“' + esc(f.apelido) + '” · ' : '') + esc(f.cargo_nome || 'sem cargo') + (f.funcao_nome ? ' · função ' + esc(f.funcao_nome) : '') + (vin ? ' · ' + esc(vin) : '') + ' · ' + esc(f.situacao) + (f.tem_login ? ' · tem login no sistema' : ' · sem login') + '</div></div>'
     + '<span id="fic-alerta"></span></div>'
     + '<div class="abas">' + ABAS.map(([k, t, rh, futura]) => {
-        const bloq = rh && !EU.pode_rh;
+        const bloq = rh === 'fech' ? !EU.pode_fech : (rh && !EU.pode_rh);   // (02/12/2026) 'fech' = permissão RH — Fechamento mensal
         if (bloq) return '';
         return '<button class="' + (k === _aba ? 'on' : '') + '"' + (futura ? ' disabled title="Etapa 2"' : ' onclick="aba(\'' + k + '\')"') + '>' + (rh ? '🔒 ' : '') + t + '</button>';
       }).join('') + '</div>'
@@ -553,7 +561,7 @@ function desenharFicha(){
 function aba(k){
   _aba = k;
   document.querySelectorAll('#ficha .abas button').forEach(b => b.classList.toggle('on', (b.getAttribute('onclick') || '').includes("'" + k + "'")));
-  ({ dados: abaDados, funcao: abaFuncao, nrs: abaNrs, ead: abaEad, docs: abaDocs, fam: abaFam })[k]();
+  ({ dados: abaDados, funcao: abaFuncao, nrs: abaNrs, ead: abaEad, docs: abaDocs, fam: abaFam, rem: () => RhComissoes.abaRemuneracao(_atual, document.getElementById('fic-corpo')) })[k]();
 }
 const fld = (rot, html, extra) => '<div' + (extra ? ' ' + extra : '') + '><label class="f">' + rot + '</label>' + html + '</div>';
 
@@ -1331,6 +1339,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharModal(
 iniciar();
 </script>
 <!-- (15/11/2026) tour guiado "▶ Como fazer" — motor + roteiros desta tela -->
+<script src="/operacional/static/js/rh-comissoes.js?v=20261202"></script>
 <script src="/operacional/static/js/guia.js"></script>
 <script src="/operacional/static/js/guias-rh.js"></script>
 </body>

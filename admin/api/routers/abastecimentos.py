@@ -1482,8 +1482,12 @@ async def excluir(ab_id: str, payload=Depends(verificar_token)):
     """Soft delete do item. Se era o último item vivo da nota, a nota também
     sai de cena — cupom volta a poder ser lançado."""
     await _ddl()
-    if not await _tem_modulo(payload, {"admin_master"}):   # (21/10/2026) Painel de Gestão, não perfil
-        raise HTTPException(status_code=403, detail="Só a gestão (Painel de Gestão) exclui abastecimento")
+    # (02/12/2026) Quem exclui é a gestão da MANUTENÇÃO (módulo "Manutenção Desktop"), que é onde o botão fica.
+    # Antes exigia só o "Painel de Gestão" (OS, Controle Mensal, Cadastros): a gestora de manutenção, sem esse
+    # painel, não conseguia apagar um abastecimento lançado errado. O Painel de Gestão continua valendo.
+    # Quem só lança pelo aplicativo (módulo "Abastecimento") continua sem excluir.
+    if not await _tem_modulo(payload, {"manutencao", "admin_master"}):
+        raise HTTPException(status_code=403, detail="Só a gestão da manutenção exclui abastecimento (permissão Manutenção Desktop ou Painel de Gestão)")
     r = await ajard_query(
         "UPDATE operacional.abastecimentos SET ativo=false WHERE id=%s RETURNING nota_id, equipamento_id, leitura", (ab_id,))
     nota_id = r and r[0]["nota_id"]

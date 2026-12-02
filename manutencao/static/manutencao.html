@@ -3188,7 +3188,7 @@ async function equipAbastecimentos(id){
     + '<button class="btn p" id="ab-btn" onclick="abSalvar(\''+id+'\')">\ud83d\udcbe Registrar</button>'
     + '<button class="btn" id="ab-cancel" style="display:none" onclick="abCancelarEdicao(\''+id+'\')">Cancelar edi\u00e7\u00e3o</button>'
     // (17/11/2026) excluir registro duplicado/feito por engano — só aparece editando; o servidor exige Painel de Gestão
-    + '<button class="btn" id="ab-excluir" style="display:none;color:#B91C1C;border-color:#FCA5A5" title="Excluir este registro (duplicado ou feito por engano) \u2014 s\u00f3 a gest\u00e3o" onclick="abExcluirReg(\''+id+'\')">\ud83d\uddd1 Excluir registro</button></div>')
+    + '<button class="btn" id="ab-excluir" style="display:none;color:#B91C1C;border-color:#FCA5A5" title="Excluir este registro (duplicado ou feito por engano) \u2014 s\u00f3 a gest\u00e3o da manuten\u00e7\u00e3o" onclick="abExcluirReg(\''+id+'\')">\ud83d\uddd1 Excluir registro</button></div>')
     + '<div class="dsec" style="margin-top:8px">Registros <span class="muted" style="font-weight:400;font-size:10px">'+lista.length+' \u00b7 '+fmtN(Math.round(litrosTot))+' L</span></div>'
     + '<div style="max-height:320px;overflow:auto"><table><thead><tr><th>Doc.</th><th>Produto</th><th>Data</th><th class="r">Registro</th><th>UN</th><th class="r">Quant.</th><th>UN</th><th class="r">Custo</th><th>Posto</th><th>Entidade</th><th>Conta</th><th class="r">'+(eq.medicao==='km'?'L/100km':'L/h')+'</th><th>Alertas</th><th>Quem</th><th style="width:96px">Confer\u00eancia</th></tr></thead><tbody>'
     + (linhas || '<tr><td colspan="15" class="muted" style="padding:10px">Nenhum abastecimento registrado ainda.</td></tr>')

@@ -868,6 +868,8 @@ from routers.whatsapp_atendimento import router as whatsapp_atendimento_router  
 app.include_router(whatsapp_atendimento_router)
 from routers.rh import router as rh_router  # (15/11/2026) RH: colaboradores, função/HH, NRs, plataformas EAD
 app.include_router(rh_router)
+from routers.comissoes import router as comissoes_router  # (02/12/2026) RH › Comissões: remuneração e conferência do mês
+app.include_router(comissoes_router)
 from routers.politica_acesso import router as politica_acesso_router  # (21/11/2026) política de acesso fora da empresa
 app.include_router(politica_acesso_router)
 from routers.mural_perguntas import router as mural_perguntas_router  # (01/12/2026) Mural: pergunta com resposta Sim/Não (presença, interesse) e relatório com o total

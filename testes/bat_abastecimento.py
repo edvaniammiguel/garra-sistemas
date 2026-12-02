@@ -81,3 +81,37 @@ def itens_fecham():
     itens = [{"equipamento_id": EST["eq"], "litros": 30.0, "leitura": 2300}]
     status(_nota("BAT" + TAG + "4", 2300, 0, litros=100.0, itens=itens), 400, "itens que não fecham com a nota")
     _limpar()
+
+
+# (02/12/2026) Excluir abastecimento é da gestão da MANUTENÇÃO (Manutenção Desktop) ou do Painel de Gestão.
+# Caso real: a gestora de manutenção, com o Painel de Gestão bloqueado, não conseguia apagar um lançamento errado.
+@teste("Abastecimento", "quem tem Manutenção Desktop exclui abastecimento mesmo sem o Painel de Gestão; quem só lança pelo app não exclui")
+def excluir_e_da_gestao_da_manutencao():
+    from bat_base import usuario
+    uid = usuario("op2")["id"]
+
+    def permissoes(**mods):
+        sql("delete from public.permissoes_colaborador where usuario_id=$1::uuid and modulo in ('manutencao','admin_master','abastecimento')", uid)
+        for m, v in mods.items():
+            sql("insert into public.permissoes_colaborador (usuario_id, modulo, permitido) values ($1::uuid, $2, $3)", uid, m, v)
+
+    def novo(cupom, leitura):
+        status(_nota(cupom, leitura, 0), 200, "lançar " + cupom)
+        return sql1("select a.id::text as id from operacional.abastecimentos a join operacional.abastecimento_notas n on n.id=a.nota_id where n.numero_cupom=$1 and a.ativo", cupom)["id"]
+
+    base = _contador()
+    try:
+        a = novo("BAT" + TAG + "X1", base + 100)
+        permissoes(abastecimento=True, manutencao=False, admin_master=False)
+        r = chamar("op2", "DELETE", "/operacional/api/abastecimentos/" + a)
+        status(r, 403, "só com o módulo Abastecimento (app)")
+        assert "manuten" in str(r[1]).lower(), "a recusa não explica que é da gestão da manutenção: " + str(r[1])
+        igual(sql1("select ativo from operacional.abastecimentos where id=$1::uuid", a)["ativo"], True, "registro continua depois da recusa")
+        permissoes(manutencao=True, admin_master=False)
+        status(chamar("op2", "DELETE", "/operacional/api/abastecimentos/" + a), 200, "Manutenção Desktop sem Painel de Gestão")
+        igual(sql1("select ativo from operacional.abastecimentos where id=$1::uuid", a)["ativo"], False, "registro excluído")
+        b = novo("BAT" + TAG + "X2", base + 100)
+        permissoes(manutencao=False, admin_master=True)
+        status(chamar("op2", "DELETE", "/operacional/api/abastecimentos/" + b), 200, "Painel de Gestão continua excluindo")
+    finally:
+        sql("delete from public.permissoes_colaborador where usuario_id=$1::uuid and modulo in ('manutencao','admin_master','abastecimento')", uid)

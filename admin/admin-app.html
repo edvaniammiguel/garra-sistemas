@@ -2107,6 +2107,9 @@ async function renderPermissoes() { await hidratarPermissoes(); renderPermPerfis
 const GRUPOS_ORDEM = ['Gestão','Operação em campo','Manutenção','Compras','Jardinagem','Atendimento WhatsApp','RH','Outros'];
 let _permQ = '', _permAbertos = new Set();
 const _permNorm = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+// (02/12/2026) módulo "só por pessoa" (m.so_pessoa, ex.: RH — Fechamento mensal) não aparece na matriz por perfil:
+// só é marcado em "Por pessoa", inclusive para quem é Master.
+function permGruposPerfil() { return permGrupos().map(g => ({ nome: g.nome, mods: g.mods.filter(m => !m.so_pessoa) })); }
 function permGrupos() {
   const g = {};
   MODULOS.forEach(m => { const k = m.grupo || 'Outros'; (g[k] = g[k] || []).push(m); });
@@ -2120,7 +2123,7 @@ function renderPermPerfis() {
   const perfis = Object.keys(PERFIL_PADRAO).filter(p => p !== 'admin');
   const contagem = {};
   (_usuarios||[]).filter(u=>u.ativo).forEach(u => { contagem[u.perfil] = (contagem[u.perfil]||0)+1; });
-  const grupos = permGrupos(), q = _permNorm(_permQ);
+  const grupos = permGruposPerfil(), q = _permNorm(_permQ);
   const th = 'padding:8px 6px;text-align:center;font-size:12px;font-weight:700;color:var(--blue);min-width:84px;width:84px;position:sticky;top:0;background:#fff;z-index:2;border-bottom:2px solid var(--border)';
   let corpo = '';
   grupos.forEach((g, gi) => {
@@ -2164,7 +2167,7 @@ function permToggleGrupo(gi) { const g = permGrupos()[gi]; if (!g) return; _perm
 function permAbrirTodos(abrir) { _permAbertos = new Set(abrir ? permGrupos().map(g => g.nome) : []); renderPermPerfis(); }
 function permBuscar(v) { _permQ = v; renderPermPerfis(); const i = document.getElementById('perm-busca'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }
 async function permGrupoPerfil(gi, perfil) {
-  const g = permGrupos()[gi]; if (!g) return;
+  const g = permGruposPerfil()[gi]; if (!g) return;
   const atual = PERFIL_PADRAO[perfil] || [], ids = g.mods.map(m => m.id), cheio = ids.every(i => atual.includes(i));
   if (!confirm(`${cheio?'Desmarcar':'Marcar'} os ${ids.length} módulo(s) de "${g.nome}" para o perfil ${PERFIL_LABEL[perfil]||perfil}?`)) return;
   const novo = cheio ? atual.filter(i => !ids.includes(i)) : [...new Set([...atual, ...ids])];
@@ -2254,7 +2257,7 @@ async function excCarregarContagem() {
     const todos = await apiFetch('/permissoes/todos');
     _excCont = {};
     (todos||[]).forEach(u => { if (u.perfil === 'admin') return; const pad = PERFIL_PADRAO[u.perfil] || [];
-      _excCont[u.id] = MODULOS.filter(m => !!u.permissoes[m.id] !== pad.includes(m.id)).length; });
+      _excCont[u.id] = MODULOS.filter(m => !m.so_pessoa && !!u.permissoes[m.id] !== pad.includes(m.id)).length; });
   } catch(e) { /* a contagem é só um indicador */ }
 }
 function renderCardsColaboradores() {
@@ -2300,8 +2303,9 @@ function excFicha(uid, perfil) {
   const el = document.getElementById('perm-detail-content');
   const user = (_usuarios||[]).find(u=>u.id===uid), master = perfil === 'admin';
   const padrao = PERFIL_PADRAO[perfil] || [];
-  const tem = m => master || !!(_excPerms[m.id] ?? padrao.includes(m.id));
-  const exc = m => !master && tem(m) !== padrao.includes(m.id);
+  // (02/12/2026) "só por pessoa": vale só o que está marcado para ela (o servidor devolve assim), mesmo sendo Master
+  const tem = m => m.so_pessoa ? _excPerms[m.id] === true : (master || !!(_excPerms[m.id] ?? padrao.includes(m.id)));
+  const exc = m => m.so_pessoa ? tem(m) : (!master && tem(m) !== padrao.includes(m.id));
   const nExc = MODULOS.filter(exc).length;
   _excCont[uid] = nExc;
   let corpo = '';
@@ -2317,11 +2321,11 @@ function excFicha(uid, perfil) {
       corpo += `<div style="display:flex;align-items:center;gap:10px;padding:7px 12px 7px 30px;border-top:1px solid #F1F5F9;${x?'background:#FFFBF5':''}">
         <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600;color:var(--text)">${esc(permRotulo(m, g.nome))}</div>
           <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(m.desc)}">${esc(m.desc)}</div></div>
-        ${master ? '<span style="font-size:11px;color:var(--muted)">★ master</span>' : x
+        ${m.so_pessoa ? '<span style="font-size:11px;color:var(--muted)">só por pessoa</span>' : master ? '<span style="font-size:11px;color:var(--muted)">★ master</span>' : x
           ? `<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;background:#FFF7ED;border:1px solid #FDBA74;color:#9A3412">exceção</span><button title="Voltar ao padrão do perfil" style="font-size:12px;color:var(--muted);background:#fff;border:1px solid var(--border);border-radius:4px;padding:1px 7px;cursor:pointer" onclick="resetarPermissao('${uid}','${m.id}','${perfil}')">↺</button>`
           : '<span style="font-size:11px;color:var(--muted)">padrão do perfil</span>'}
         <span style="font-size:12px;width:64px;text-align:right;color:${on?'var(--green)':'var(--muted)'}">${on?'Liberado':'Bloqueado'}</span>
-        <input type="checkbox" style="width:19px;height:19px;accent-color:var(--orange);cursor:${master?'not-allowed':'pointer'}" ${on?'checked':''} ${master?'disabled':''} onchange="salvarPermissaoCard('${uid}','${m.id}',this.checked,'${perfil}')"/>
+        <input type="checkbox" style="width:19px;height:19px;accent-color:var(--orange);cursor:${master&&!m.so_pessoa?'not-allowed':'pointer'}" ${on?'checked':''} ${master&&!m.so_pessoa?'disabled':''} onchange="salvarPermissaoCard('${uid}','${m.id}',this.checked,'${perfil}')"/>
       </div>`; });
   });
   el.innerHTML = `
@@ -2357,7 +2361,7 @@ async function resetarPermissao(usuarioId, modulo, perfil) {
 async function resetarTodasPermissoes(usuarioId, perfil) {
   if (!confirm('Voltar todas as permissões desta pessoa para o padrão do perfil ? As chaves de acesso e os aparelhos continuam como estão.')) return;
   const payload={};
-  MODULOS.forEach(m=>{payload[m.id]=(PERFIL_PADRAO[perfil]||[]).includes(m.id);});
+  MODULOS.forEach(m=>{ if (m.so_pessoa) return; payload[m.id]=(PERFIL_PADRAO[perfil]||[]).includes(m.id);});   // (02/12/2026) "só por pessoa" não é padrão de perfil: fica como está
   try {
     await apiFetch('/permissoes/usuario/'+usuarioId,{method:'POST',body:JSON.stringify(payload)});
     toast('Permissões de volta ao padrão do perfil','success');
