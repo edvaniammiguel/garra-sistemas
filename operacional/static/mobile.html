@@ -39,6 +39,18 @@
 <link rel="icon" href="/static/icons/favicon.ico"/>
 <script src="/operacional/static/js/idb.js"></script>
 <script src="/operacional/static/js/pergunta-mural.js"></script><!-- (01/12/2026) Mural: pergunta Sim/Não na entrada -->
+<script>
+// (03/12/2026) Ajuste manual da barra de módulos (Minha conta › Tela), guardado neste aparelho. Aplica antes de desenhar.
+function navExtraLer(){ try { var v = parseInt(localStorage.getItem('garra_nav_extra') || '0', 10); return (v >= 0 && v <= 120) ? v : 0; } catch(e) { return 0; } }
+function navExtraAplicar(){ document.documentElement.style.setProperty('--nav-extra', navExtraLer() + 'px'); }
+function navExtraMudar(passo){
+  var v = Math.max(0, Math.min(120, navExtraLer() + passo));
+  try { localStorage.setItem('garra_nav_extra', String(v)); } catch(e) {}
+  navExtraAplicar();
+  var r = document.getElementById('nav-extra-rotulo'); if (r) r.textContent = v ? 'subiu ' + v : 'normal';
+}
+navExtraAplicar();
+</script>
 <style>
 /* ── RESET & BASE ── */
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -62,6 +74,11 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
   --radius:  12px;
   --shadow:  0 2px 12px rgba(26,42,94,.08);
   --nav-h:   64px;
+  /* (03/12/2026) Espaço que os botões do próprio celular ocupam embaixo (voltar / início). Em alguns aparelhos o app
+     instalado desenha por baixo deles e a barra de módulos ficava coberta. --baixo = o que o sistema informa +
+     o ajuste manual da pessoa (Minha conta › Tela), guardado no aparelho. Onde hoje está certo, os dois valem 0. */
+  --nav-extra: 0px;
+  --baixo: calc(env(safe-area-inset-bottom, 0px) + var(--nav-extra));
 }
 
 /* ── TELA LOGIN ── */
@@ -133,12 +150,12 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
 
 /* Conteúdo principal */
 .app-content{
-  flex:1;overflow-y:auto;padding-bottom:calc(var(--nav-h) + 8px);
+  flex:1;overflow-y:auto;padding-bottom:calc(var(--nav-h) + 8px + var(--baixo));
 }
 
 /* Bottom nav */
 .bottom-nav{
-  position:fixed;bottom:0;left:0;right:0;height:var(--nav-h);
+  position:fixed;bottom:0;left:0;right:0;height:calc(var(--nav-h) + var(--baixo));padding-bottom:var(--baixo);
   background:#fff;border-top:1.5px solid var(--border);
   display:flex;align-items:center;justify-content:flex-start;
   overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
@@ -158,7 +175,7 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
 .nav-label{font-size:10px;font-weight:700;letter-spacing:.02em}
 
 /* Seções */
-.mod-section{display:none;min-height:calc(100dvh - 120px)}
+.mod-section{display:none;min-height:calc(100dvh - 120px - var(--baixo))}
 .mod-section.active{display:block}
 
 /* ── COMPONENTES COMUNS ── */
@@ -182,7 +199,7 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
 
 /* Checklist iframe */
 #sec-check, #sec-ext {
-  height: calc(100dvh - 120px);
+  height: calc(100dvh - 120px - var(--baixo));
   padding: 0 !important;
 }
 #sec-check.active, #sec-ext.active {
@@ -193,14 +210,17 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
   width: 100%;
   flex: 1;
   height: 100%;
-  min-height: calc(100dvh - 120px);
+  min-height: calc(100dvh - 120px - var(--baixo));
   border: none;
   display: block;
   border-radius: 0;
 }
 
+/* (03/12/2026) Janelas que sobem de baixo: a folha fica acima dos botões do celular */
+#modal-parte, #modal-enviar-os, #modal-nova-os, #modal-conta, .folha-baixo{padding-bottom:var(--baixo)}
+
 /* Toast */
-.toast-wrap{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);
+.toast-wrap{position:fixed;bottom:calc(80px + var(--baixo));left:50%;transform:translateX(-50%);
             z-index:9999;pointer-events:none;width:90%;max-width:320px;text-align:center}
 .toast{
   display:inline-block;padding:10px 20px;border-radius:99px;
@@ -395,7 +415,7 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
       <div id="guia-link-op" style="text-align:right;padding:6px 14px 0"><a href="#" onclick="guiaMenu(event);return false" style="color:#16A34A;font-size:12px;font-weight:700;text-decoration:none">▶ Como fazer</a></div>
       <div id="os-lista"></div>
       <!-- Botão flutuante + Nova OS -->
-      <button id="btn-nova-os-fab" onclick="abrirModalNovaOS()" style="position:fixed;bottom:90px;right:16px;width:56px;height:56px;border-radius:50%;background:var(--orange);color:#fff;border:none;font-size:28px;font-weight:bold;box-shadow:0 4px 14px rgba(232,130,12,.4);cursor:pointer;z-index:50;display:none">+</button>
+      <button id="btn-nova-os-fab" onclick="abrirModalNovaOS()" style="position:fixed;bottom:calc(90px + var(--baixo));right:16px;width:56px;height:56px;border-radius:50%;background:var(--orange);color:#fff;border:none;font-size:28px;font-weight:bold;box-shadow:0 4px 14px rgba(232,130,12,.4);cursor:pointer;z-index:50;display:none">+</button>
     </div>
 
     <!-- CHECKLIST -->
@@ -2208,7 +2228,7 @@ async function abrirEnviarOS(osId, numero) {
 function _avisoEnvio(msg) {
   const d = document.createElement('div');
   d.textContent = msg;
-  d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:84px;z-index:400;background:#166534;color:#fff;padding:14px 16px;border-radius:10px;font-size:14px;font-weight:700;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.25)';
+  d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + var(--baixo));z-index:400;background:#166534;color:#fff;padding:14px 16px;border-radius:10px;font-size:14px;font-weight:700;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.25)';
   document.body.appendChild(d);
   setTimeout(() => d.remove(), 4500);
 }
@@ -2447,7 +2467,7 @@ function abrirPainelConta() {
   const perfil = USUARIO.perfil || '';
   const modal = document.createElement('div');
   modal.id = 'modal-conta';
-  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:400;display:flex;align-items:flex-end';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:400;display:flex;align-items:flex-end;padding-bottom:var(--baixo)';
   modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
   modal.innerHTML = `
     <div style="background:#fff;width:100%;border-radius:12px 12px 0 0;max-height:85dvh;overflow-y:auto">
@@ -2469,6 +2489,16 @@ function abrirPainelConta() {
           <div style="font-size:14px;font-weight:800;color:var(--blue)">${nome}</div>
           <div style="font-size:12px;color:var(--muted)">${login} · ${perfil}</div>
         </div>
+      </div>
+
+      <!-- 1a. TELA (03/12/2026): em alguns celulares os botões do aparelho cobrem a barra de módulos; aqui a pessoa sobe a barra -->
+      <div style="padding:12px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12px;font-weight:700;color:var(--blue)">Barra de módulos coberta pelos botões do celular?</div>
+          <div style="font-size:11px;color:var(--muted)">Toque em Subir até ela aparecer inteira. Posição: <b id="nav-extra-rotulo">${navExtraLer() ? 'subiu ' + navExtraLer() : 'normal'}</b></div>
+        </div>
+        <button onclick="navExtraMudar(12)" style="padding:9px 12px;background:var(--blue);color:#fff;border-radius:8px;font-weight:700;font-size:12px">▲ Subir</button>
+        <button onclick="navExtraMudar(-12)" style="padding:9px 12px;background:#fff;color:var(--blue);border:1.5px solid var(--border);border-radius:8px;font-weight:700;font-size:12px">▼ Descer</button>
       </div>
 
       <!-- 1b. AVISOS (notificações do usuário) -->
@@ -2584,7 +2614,7 @@ document.addEventListener('visibilitychange', function(){ if (!document.hidden) 
 // ══════════════════════════════════════════════════════════════════════════
 function _notifToast(msg, tipo) {
   var t = document.getElementById('notif-toast');
-  if (!t) { t = document.createElement('div'); t.id = 'notif-toast'; t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:90px;padding:12px 14px;border-radius:10px;font-weight:700;font-size:13px;color:#fff;z-index:500;text-align:center;display:none'; document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); t.id = 'notif-toast'; t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(90px + var(--baixo));padding:12px 14px;border-radius:10px;font-weight:700;font-size:13px;color:#fff;z-index:500;text-align:center;display:none'; document.body.appendChild(t); }
   t.textContent = msg; t.style.background = tipo === 'warn' ? '#B45309' : '#15803D'; t.style.display = 'block';
   clearTimeout(t._h); t._h = setTimeout(function(){ t.style.display = 'none'; }, 3500);
 }
@@ -2968,7 +2998,7 @@ async function verPartes(osId, osNum, editavel = true) {
 
   const modal = document.createElement('div');
   modal.id = 'modal-ver-partes';
-  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:400;display:flex;align-items:flex-end';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:400;display:flex;align-items:flex-end;padding-bottom:var(--baixo)';
   modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
   modal.innerHTML = `
     <div style="background:#fff;width:100%;border-radius:12px 12px 0 0;padding:20px;max-height:80dvh;overflow-y:auto">
@@ -3100,7 +3130,7 @@ async function abrirEditarParte(idx) {
   try { dataFmt = new Date(p.data + 'T00:00').toLocaleDateString('pt-BR'); } catch(e){}
   const m = document.createElement('div');
   m.id = 'modal-editar-parte';
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:410;display:flex;align-items:flex-end';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:410;display:flex;align-items:flex-end;padding-bottom:var(--baixo)';
   m.onclick = (e) => { if (e.target === m) m.remove(); };
   m.innerHTML = `
     <div style="background:#fff;width:100%;border-radius:12px 12px 0 0;padding:20px;max-height:85dvh;overflow-y:auto">
