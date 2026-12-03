@@ -549,7 +549,10 @@ function desenharFicha(){
   document.getElementById('ficha').innerHTML =
     '<div class="fic-top"><button class="btn so-mob" onclick="voltarLista()" aria-label="Voltar para a lista">←</button><div class="avatar">' + esc(ini) + '</div><div style="flex:1;min-width:0"><div style="font-weight:700;font-size:15px">' + esc(f.nome) + '</div>'
     + '<div class="muted" style="font-size:12px">' + (f.apelido && f.apelido !== f.nome ? '“' + esc(f.apelido) + '” · ' : '') + esc(f.cargo_nome || 'sem cargo') + (f.funcao_nome ? ' · função ' + esc(f.funcao_nome) : '') + (vin ? ' · ' + esc(vin) : '') + ' · ' + esc(f.situacao) + (f.tem_login ? ' · tem login no sistema' : ' · sem login') + '</div></div>'
-    + '<span id="fic-alerta"></span></div>'
+    + '<span id="fic-alerta"></span>'
+    // (02/12/2026) um passo só: situação + data + login desativado + sessão cortada (rh-desligamento.js)
+    + (EU.pode_rh && f.situacao !== 'desligado' ? '<button class="btn peq" id="fic-desligar" onclick="RhDesligar.janela(_atual)">Desligar da empresa</button>' : '')
+    + '</div>'
     + '<div class="abas">' + ABAS.map(([k, t, rh, futura]) => {
         const bloq = rh === 'fech' ? !EU.pode_fech : (rh && !EU.pode_rh);   // (02/12/2026) 'fech' = permissão RH — Fechamento mensal
         if (bloq) return '';
@@ -1340,6 +1343,7 @@ iniciar();
 </script>
 <!-- (15/11/2026) tour guiado "▶ Como fazer" — motor + roteiros desta tela -->
 <script src="/operacional/static/js/rh-comissoes.js?v=20261202"></script>
+<script src="/operacional/static/js/rh-desligamento.js?v=20261202"></script>
 <script src="/operacional/static/js/guia.js"></script>
 <script src="/operacional/static/js/guias-rh.js"></script>
 </body>
