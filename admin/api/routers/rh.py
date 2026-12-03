@@ -515,8 +515,17 @@ async def colaborador_editar(cid: str, request: Request, payload=Depends(verific
         return {"ok": True}
     if v.get("situacao") == "desligado" and "data_desligamento" not in v:
         v["data_desligamento"] = _hoje()
+    # (02/12/2026) Situação "Desligado" pela ficha também encerra o acesso: antes o login continuava ativo e a pessoa
+    # seguia entrando no aplicativo. Mesmas travas do botão "Desligar da empresa" (routers/rh_desligamento.py).
+    desligando = None
+    if v.get("situacao") == "desligado":
+        from routers.rh_desligamento import conferir_travas, encerrar_acesso
+        atual = await ajard_query("SELECT usuario_id FROM rh.colaboradores WHERE id=%s", (cid,), fetch="one")
+        desligando = await conferir_travas(v["usuario_id"] if "usuario_id" in v else (atual or {}).get("usuario_id"), payload)
     sets = [f"{k}=%s" for k in v] + ["atualizado_em=now()"]
     await ajard_query(f"UPDATE rh.colaboradores SET {', '.join(sets)} WHERE id=%s", tuple(v.values()) + (cid,), fetch="none")
+    if desligando:
+        await encerrar_acesso(desligando["id"], payload.get("nome") or payload.get("sub") or "")
     return {"ok": True}
 
 

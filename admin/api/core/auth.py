@@ -27,6 +27,31 @@ def check_rate_limit(ip: str):
 
 
 
+# ── ACESSO ENCERRADO (02/12/2026) ─────────────────────────────
+# Usuário desativado (desligado da empresa ou removido no Admin) não usa mais NENHUMA rota, mesmo com a sessão
+# ainda aberta no celular. Antes só os módulos de trabalho recusavam; Mural e avisos seguiam até a sessão vencer.
+# Para não consultar o banco a cada pedido, a lista de desativados é lida no máximo a cada 30 segundos;
+# quem desativa alguém chama esquecer_inativos() e o corte vale na hora.
+_INATIVOS = {"em": 0.0, "logins": frozenset(), "ids": frozenset()}
+
+def esquecer_inativos():
+    _INATIVOS["em"] = 0.0
+
+async def acesso_encerrado(payload) -> bool:
+    agora = time.time()
+    if agora - _INATIVOS["em"] > 30:
+        try:
+            rows = await ajard_query("SELECT login, id::text AS id FROM public.usuarios_garra WHERE ativo=false") or []
+            _INATIVOS.update(em=agora, logins=frozenset((r["login"] or "").lower() for r in rows if r.get("login")),
+                             ids=frozenset(r["id"] for r in rows))
+        except Exception:
+            _INATIVOS["em"] = agora - 20   # banco fora do ar: mantém a última lista e tenta de novo em 10 s
+    sub = str(payload.get("sub") or "")
+    return bool(sub) and (sub.lower() in _INATIVOS["logins"] or sub in _INATIVOS["ids"])
+
+_MSG_ENCERRADO = "Acesso encerrado. Fale com a gestão."
+
+
 def gerar_token_jard(usuario: dict) -> str:
     return pyjwt.encode({
         "sub":    str(usuario["id"]),
@@ -42,6 +67,8 @@ async def verificar_token_jard(authorization: Optional[str] = Header(None)):
     token = authorization[7:]
     try:
         payload = pyjwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        if await acesso_encerrado(payload):   # (02/12/2026) usuário desativado
+            raise HTTPException(status_code=401, detail=_MSG_ENCERRADO)
         # Se sub não é UUID (token do auth central tem sub=login), busca o UUID
         sub = payload.get("sub", "")
         import re as _re
@@ -104,11 +131,14 @@ async def verificar_token(authorization: Optional[str] = Header(None)):
         raise HTTPException(status_code=401, detail="Não autenticado")
     token = authorization[7:]
     try:
-        return pyjwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        payload = pyjwt.decode(token, JWT_SECRET, algorithms=["HS256"])
     except pyjwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Sessão expirada")
     except pyjwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Token inválido")
+    if await acesso_encerrado(payload):   # (02/12/2026) usuário desativado: nenhuma rota, mesmo com a sessão aberta
+        raise HTTPException(status_code=401, detail=_MSG_ENCERRADO)
+    return payload
 
 def verificar_admin(payload=Depends(verificar_token)):
     """Exige login válido E perfil admin."""

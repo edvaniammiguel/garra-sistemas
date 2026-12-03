@@ -2759,6 +2759,13 @@ function carregarMuralMobile() {
 
 // (01/12/2026) Pergunta do Mural (Sim/Não): aparece ao entrar e ao voltar para o app; o link /mobile?pergunta=N abre a de número N
 function _gpToken(){ return localStorage.getItem('garra_token') || ''; }
+// (02/12/2026) Colaborador desligado (login desativado): o servidor responde "Acesso encerrado" e o app sai para o login,
+// em vez de continuar mostrando o que estava guardado no aparelho. Quem avisa é o pergunta-mural.js, na conferência de entrada.
+window.addEventListener('garra-acesso-encerrado', function (ev) {
+  var msg = (ev && ev.detail) || 'Acesso encerrado. Fale com a gestão.';
+  try { fazerLogout(); } catch(e) {}
+  setTimeout(function(){ try { var le = document.getElementById('login-err'); le.textContent = msg; le.style.display = 'block'; } catch(e) {} }, 400);   // depois que a tela de login se arruma
+});
 function muralPerguntaChecar(id) {
   try {
     if (!window.GarraPergunta || !_gpToken()) return;

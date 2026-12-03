@@ -56,6 +56,8 @@
     opts.headers = Object.assign({ 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk(token) }, opts.headers || {});
     return fetch(API + caminho, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
+        // (02/12/2026) pessoa desligada: o servidor recusa tudo com "Acesso encerrado". Avisa a página, que sai para o login.
+        if (r.status === 401 && j && typeof j.detail === 'string' && j.detail.indexOf('Acesso encerrado') === 0) { try { window.dispatchEvent(new CustomEvent('garra-acesso-encerrado', { detail: j.detail })); } catch (x) {} }
         if (!r.ok) { var e = new Error((j && j.detail && (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail))) || ('Erro ' + r.status)); e.status = r.status; throw e; }
         return j;
       });

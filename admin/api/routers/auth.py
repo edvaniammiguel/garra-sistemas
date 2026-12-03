@@ -475,6 +475,8 @@ async def editar_usuario(login: str, dados: UsuarioEdit, db=Depends(get_db), _au
 @router.delete("/usuarios/{login}")
 async def remover_usuario(login: str, db=Depends(get_db), _auth=Depends(verificar_admin)):
     await db.execute("UPDATE public.usuarios_garra SET ativo=FALSE WHERE login=$1", login)
+    from core.auth import esquecer_inativos   # (02/12/2026) a sessão aberta dessa pessoa é cortada na hora
+    esquecer_inativos()
     return {"ok": True}
 
 # (14/11/2026) PATCH /usuarios/{login}/pts REMOVIDA: qualquer usuário logado podia gravar os pontos de
