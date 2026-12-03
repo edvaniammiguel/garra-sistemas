@@ -2444,6 +2444,11 @@ function acxLiberar(uid) {
       de.value ? (tipo === 'afastado' ? 'Afastado: ' : 'Liberado fora do expediente: ') + acxPeriodoBR(de.value, ate.value) : 'Período encerrado');
   }, 150);
 }
+// (03/12/2026) Botão "Encerrar período": apaga as datas (o mesmo que o "Limpar" do calendário) e a pessoa volta ao normal.
+function acxEncerrarPeriodo(uid) {
+  const tipo = (document.getElementById('acx-per-tipo') || {}).value || 'liberado';
+  acxPut(uid, { liberado_de: '', liberado_ate: '', periodo_tipo: tipo }, 'Período encerrado');
+}
 // (02/12/2026) Trocar o tipo com o período já marcado grava na hora; sem período, vale quando os dias forem escolhidos.
 function acxTipoPeriodo(uid) {
   const tipo = document.getElementById('acx-per-tipo').value, p = (_acxDados || {}).pessoa || {};
@@ -2497,6 +2502,7 @@ function acxBlocoControle(uid, master) {
           ${lib ? (tipo === 'afastado'
               ? `<span style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;background:#E2E8F0;color:#334155">Afastado ${esc(acxPeriodoBR(p.liberado_de, lib))}</span>`
               : `<span style="font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;background:#FEF9C3;color:#854D0E">Liberado ${esc(acxPeriodoBR(p.liberado_de, lib))}</span>`) : ''}
+          ${lib ? `<button type="button" id="acx-per-encerrar" onclick="acxEncerrarPeriodo('${uid}')" title="Apaga o período: a pessoa volta ao normal agora" style="font-size:12px;font-weight:700;color:var(--blue);background:#fff;border:1.5px solid var(--border);border-radius:6px;padding:5px 12px;cursor:pointer">Encerrar período</button>` : '' /* (03/12/2026) antes só dava para apagar pelo "Limpar" de dentro do calendário */}
         </div>
         <div id="acx-per-dica" style="font-size:12px;color:var(--muted);margin-top:6px">${ACX_PER_DICA[tipo]}</div>
       </div>`);
