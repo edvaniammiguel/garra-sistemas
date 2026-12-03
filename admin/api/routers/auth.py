@@ -631,10 +631,14 @@ async def get_permissoes_usuario(usuario_id: str, payload=Depends(verificar_toke
             perms = {m["id"]: True for m in MODULOS_DISPONIVEIS}
     # (02/12/2026) módulo "só por pessoa" (ex.: RH — Fechamento mensal): vale apenas a marcação individual,
     # nunca o padrão do perfil nem o "Master tem tudo".
-    marcados = {r["modulo"] for r in (rows or []) if r["permitido"]}
+    # (03/12/2026) Master já vem liberado e pode ser bloqueado por pessoa; os demais só com marcação.
+    from routers.comissoes import fechamento_permitido, _bloqueio_inicial_dos_master
+    await _bloqueio_inicial_dos_master()
+    rows = await ajard_query("SELECT modulo, permitido FROM public.permissoes_colaborador WHERE usuario_id=%s", (usuario_id,))
+    marcacao = {r["modulo"]: bool(r["permitido"]) for r in (rows or [])}
     for m in MODULOS_DISPONIVEIS:
         if m.get("so_pessoa"):
-            perms[m["id"]] = m["id"] in marcados
+            perms[m["id"]] = fechamento_permitido(user["perfil"] if user else "", marcacao.get(m["id"]))
     return perms
 
 @router.post("/permissoes/usuario/{usuario_id}")
@@ -646,9 +650,10 @@ async def salvar_permissoes_usuario(usuario_id: str, request: Request, _auth=Dep
     # na matriz depois não a alcançava mais.
     u = await ajard_query("SELECT perfil FROM public.usuarios_garra WHERE id=%s", (usuario_id,), fetch="one")
     padrao = set(await perfil_modulos_padrao(u["perfil"])) if u else None
-    so_pessoa = {m["id"] for m in MODULOS_DISPONIVEIS if m.get("so_pessoa")}   # (02/12/2026) padrão é sempre "não"
+    so_pessoa = {m["id"] for m in MODULOS_DISPONIVEIS if m.get("so_pessoa")}   # (02/12/2026) fora do padrão de qualquer perfil
+    eh_master = bool(u) and (u["perfil"] or "").lower() == "admin"   # (03/12/2026) no "só por pessoa" o padrão do Master é "sim"; dos demais, "não"
     for modulo, permitido in d.items():
-        if (not bool(permitido)) if modulo in so_pessoa else (padrao is not None and bool(permitido) == (modulo in padrao)):
+        if (bool(permitido) == eh_master) if modulo in so_pessoa else (padrao is not None and bool(permitido) == (modulo in padrao)):
             await ajard_query("DELETE FROM public.permissoes_colaborador WHERE usuario_id=%s AND modulo=%s",
                               (usuario_id, modulo), fetch="none")
             continue

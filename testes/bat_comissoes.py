@@ -1,4 +1,4 @@
-# Bateria — RH › COMISSÕES, entrega 1: permissão só por pessoa, remuneração e conferência do mês (02/12/2026)
+# Bateria — RH › COMISSÕES, entrega 1: permissão (Master liberado, bloqueável por pessoa), remuneração e conferência do mês (02/12/2026)
 # Dados 100% fictícios, num mês distante (03/2031), criados e apagados aqui. Nenhum valor real de salário ou comissão.
 import datetime as dt
 from bat_base import teste, chamar, sql, sql1, status, igual, perto, usuario, TAG
@@ -49,34 +49,52 @@ def _reg(os_id, dia, **campos):
     return sql1(f"insert into operacional.partes_diarias ({', '.join(cols)}) values ({marc}) returning id::text as id", *vals)["id"]
 
 
-@teste("Comissões", "permissão só por pessoa: nem o Master entra sem ser marcado; operador nunca; perfil não recebe")
+@teste("Comissões", "permissão: Master já vem liberado e pode ser bloqueado por pessoa; os demais só marcados; perfil nunca recebe")
 def permissao_por_pessoa():
-    status(chamar("admin", "GET", f"{R}/eu"), 200, "abrir (para criar as tabelas, se já tiver permissão)")
-    sql("delete from public.permissoes_colaborador where modulo='rh_fechamento' and usuario_id=$1::uuid", usuario("admin")["id"])
-    igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], False, "Master sem marcação")
-    for met, rota, corpo in (("GET", f"{R}/operadores?mes={MES}", None), ("GET", f"{R}/feriados?ano=2031", None),
-                             ("PUT", f"{R}/dia", {"colaborador_id": "x", "data": "2031-03-03", "valor": 1}),
-                             ("PUT", f"{R}/registro/00000000-0000-0000-0000-000000000000", {"horas": 1}),
-                             ("POST", f"{R}/feriados", {"data": "2031-03-03", "descricao": "BAT x"}),
-                             ("GET", f"{R}/remuneracao/00000000-0000-0000-0000-000000000000", None),
-                             ("GET", f"{R}/conferencia?colaborador_id=x&mes={MES}", None)):
-        status(chamar("admin", met, rota, corpo), 403, f"Master sem marcação em {met} {rota.split('?')[0]}")
-    status(_marcar(True), 200, "marcar para a pessoa")
-    assert sql1("select permitido from public.permissoes_colaborador where modulo='rh_fechamento' and usuario_id=$1::uuid", usuario("admin")["id"]), \
-        "a marcação do Master não ficou gravada"
-    igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], True, "Master marcado")
-    igual(status(chamar("admin", "GET", f"/permissoes/usuario/{usuario('admin')['id']}"), 200, "ficha de permissões")["rh_fechamento"], True, "ficha mostra marcado")
-    igual(status(chamar("admin", "GET", f"/permissoes/usuario/{usuario('op1')['id']}"), 200, "ficha do operador")["rh_fechamento"], False, "operador não marcado")
-    igual(status(chamar("op1", "GET", f"{R}/eu"), 200, "eu do operador")["pode"], False, "operador")
-    status(chamar("op1", "GET", f"{R}/operadores?mes={MES}"), 403, "operador na conferência")
-    # o padrão de um perfil nunca recebe o módulo, mesmo que o pedido venha com ele
-    antes = sql1("select modulos from public.perfis_customizados where nome='operador'")["modulos"]
+    # (03/12/2026) regra revista a pedido da Edvania: o Master não precisa se marcar; bloqueia-se um Master específico
+    adm, op2 = usuario("admin")["id"], usuario("op2")["id"]
+    linha = lambda uid: sql1("select permitido from public.permissoes_colaborador where modulo='rh_fechamento' and usuario_id=$1::uuid", uid)
+    ficha = lambda uid: status(chamar("admin", "GET", f"/permissoes/usuario/{uid}"), 200, "ficha de permissões")["rh_fechamento"]
+    sql("delete from public.permissoes_colaborador where modulo='rh_fechamento' and usuario_id in ($1::uuid, $2::uuid)", adm, op2)
     try:
-        status(chamar("admin", "PUT", "/permissoes/perfis/operador", {"modulos": antes.split(",") + ["rh_fechamento"]}), 200, "gravar perfil")
-        assert "rh_fechamento" not in sql1("select modulos from public.perfis_customizados where nome='operador'")["modulos"], "o perfil recebeu um módulo que é só por pessoa"
-        status(chamar("op1", "GET", f"{R}/operadores?mes={MES}"), 403, "operador depois da tentativa pelo perfil")
+        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], True, "Master sem marcação já entra")
+        igual(ficha(adm), True, "ficha do Master mostra liberado")
+        status(chamar("admin", "GET", f"{R}/operadores?mes={MES}"), 200, "Master na conferência")
+        # bloquear um Master: fica gravado como bloqueio e todas as rotas recusam
+        status(_marcar(False), 200, "bloquear o Master")
+        igual((linha(adm) or {}).get("permitido"), False, "bloqueio do Master gravado")
+        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], False, "Master bloqueado")
+        igual(ficha(adm), False, "ficha do Master mostra bloqueado")
+        for met, rota, corpo in (("GET", f"{R}/operadores?mes={MES}", None), ("GET", f"{R}/feriados?ano=2031", None),
+                                 ("PUT", f"{R}/dia", {"colaborador_id": "x", "data": "2031-03-03", "valor": 1}),
+                                 ("PUT", f"{R}/registro/00000000-0000-0000-0000-000000000000", {"horas": 1}),
+                                 ("POST", f"{R}/feriados", {"data": "2031-03-03", "descricao": "BAT x"}),
+                                 ("GET", f"{R}/remuneracao/00000000-0000-0000-0000-000000000000", None),
+                                 ("GET", f"{R}/conferencia?colaborador_id=x&mes={MES}", None)):
+            status(chamar("admin", met, rota, corpo), 403, f"Master bloqueado em {met} {rota.split('?')[0]}")
+        status(_marcar(True), 200, "liberar o Master de novo")
+        assert linha(adm) is None, "liberar o Master devia apagar o bloqueio (volta ao padrão), não gravar marcação"
+        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], True, "Master liberado de novo")
+        # quem não é Master: só com marcação individual
+        igual(ficha(op2), False, "operador sem marcação")
+        igual(status(chamar("op2", "GET", f"{R}/eu"), 200, "eu do operador")["pode"], False, "operador sem marcação")
+        status(chamar("op2", "GET", f"{R}/operadores?mes={MES}"), 403, "operador sem marcação na conferência")
+        status(chamar("admin", "POST", f"/permissoes/usuario/{op2}", {"rh_fechamento": True}), 200, "marcar o operador")
+        igual((linha(op2) or {}).get("permitido"), True, "marcação do operador gravada"); igual(ficha(op2), True, "ficha do operador marcado")
+        status(chamar("op2", "GET", f"{R}/operadores?mes={MES}"), 200, "operador marcado na conferência")
+        status(chamar("admin", "POST", f"/permissoes/usuario/{op2}", {"rh_fechamento": False}), 200, "desmarcar o operador")
+        assert linha(op2) is None, "desmarcar o operador devia apagar a marcação"
+        status(chamar("op2", "GET", f"{R}/operadores?mes={MES}"), 403, "operador desmarcado")
+        # o padrão de um perfil nunca recebe o módulo, mesmo que o pedido venha com ele
+        antes = sql1("select modulos from public.perfis_customizados where nome='operador'")["modulos"]
+        try:
+            status(chamar("admin", "PUT", "/permissoes/perfis/operador", {"modulos": antes.split(",") + ["rh_fechamento"]}), 200, "gravar perfil")
+            assert "rh_fechamento" not in sql1("select modulos from public.perfis_customizados where nome='operador'")["modulos"], "o perfil recebeu um módulo que é só por pessoa"
+            status(chamar("op1", "GET", f"{R}/operadores?mes={MES}"), 403, "operador depois da tentativa pelo perfil")
+        finally:
+            sql("update public.perfis_customizados set modulos=$1 where nome='operador'", antes)
     finally:
-        sql("update public.perfis_customizados set modulos=$1 where nome='operador'", antes)
+        sql("delete from public.permissoes_colaborador where modulo='rh_fechamento' and usuario_id in ($1::uuid, $2::uuid)", adm, op2)
 
 
 @teste("Comissões", "remuneração por operador com data de início; reajuste futuro não muda o mês anterior")
@@ -182,8 +200,8 @@ def logs_sem_valores():
         linhas = sql("select row_to_json(l)::text as t from public.log_sistema l where rota like '%/rh/api/comissoes/dia%' order by em desc limit 3")
         assert linhas, "a alteração não apareceu nos Logs"
         assert not any("987" in x["t"] for x in linhas), "o valor digitado foi parar nos Logs"
-        status(_marcar(False), 200, "desmarcar a pessoa")
-        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], False, "desmarcado deixa de entrar")
-        status(chamar("admin", "GET", f"{R}/operadores?mes={MES}"), 403, "desmarcado na conferência")
+        status(_marcar(False), 200, "bloquear a pessoa")
+        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], False, "bloqueado deixa de entrar")
+        status(chamar("admin", "GET", f"{R}/operadores?mes={MES}"), 403, "bloqueado na conferência")
     finally:
         _limpar()

@@ -2303,9 +2303,9 @@ function excFicha(uid, perfil) {
   const el = document.getElementById('perm-detail-content');
   const user = (_usuarios||[]).find(u=>u.id===uid), master = perfil === 'admin';
   const padrao = PERFIL_PADRAO[perfil] || [];
-  // (02/12/2026) "só por pessoa": vale só o que está marcado para ela (o servidor devolve assim), mesmo sendo Master
+  // (02/12/2026) "só por pessoa": vale o que o servidor devolve para ela. (03/12/2026) Master já vem liberado e pode ser bloqueado
   const tem = m => m.so_pessoa ? _excPerms[m.id] === true : (master || !!(_excPerms[m.id] ?? padrao.includes(m.id)));
-  const exc = m => m.so_pessoa ? tem(m) : (!master && tem(m) !== padrao.includes(m.id));
+  const exc = m => m.so_pessoa ? tem(m) !== master : (!master && tem(m) !== padrao.includes(m.id));   // (03/12/2026) no "só por pessoa" o padrão do Master é liberado; dos demais, bloqueado
   const nExc = MODULOS.filter(exc).length;
   _excCont[uid] = nExc;
   let corpo = '';
@@ -2321,7 +2321,7 @@ function excFicha(uid, perfil) {
       corpo += `<div style="display:flex;align-items:center;gap:10px;padding:7px 12px 7px 30px;border-top:1px solid #F1F5F9;${x?'background:#FFFBF5':''}">
         <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600;color:var(--text)">${esc(permRotulo(m, g.nome))}</div>
           <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(m.desc)}">${esc(m.desc)}</div></div>
-        ${m.so_pessoa ? '<span style="font-size:11px;color:var(--muted)">só por pessoa</span>' : master ? '<span style="font-size:11px;color:var(--muted)">★ master</span>' : x
+        ${(m.so_pessoa && !x) ? '<span style="font-size:11px;color:var(--muted)">' + (master ? '★ master · pode bloquear' : 'só por pessoa') + '</span>' : (master && !m.so_pessoa) ? '<span style="font-size:11px;color:var(--muted)">★ master</span>' : x
           ? `<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;background:#FFF7ED;border:1px solid #FDBA74;color:#9A3412">exceção</span><button title="Voltar ao padrão do perfil" style="font-size:12px;color:var(--muted);background:#fff;border:1px solid var(--border);border-radius:4px;padding:1px 7px;cursor:pointer" onclick="resetarPermissao('${uid}','${m.id}','${perfil}')">↺</button>`
           : '<span style="font-size:11px;color:var(--muted)">padrão do perfil</span>'}
         <span style="font-size:12px;width:64px;text-align:right;color:${on?'var(--green)':'var(--muted)'}">${on?'Liberado':'Bloqueado'}</span>
@@ -2356,7 +2356,8 @@ async function salvarPermissaoCard(usuarioId, modulo, permitido, perfil) {
   await abrirPermColaborador(usuarioId, perfil);
 }
 async function resetarPermissao(usuarioId, modulo, perfil) {
-  await salvarPermissaoCard(usuarioId, modulo, (PERFIL_PADRAO[perfil]||[]).includes(modulo), perfil);
+  const m = MODULOS.find(x => x.id === modulo);   // (03/12/2026) "só por pessoa": padrão = liberado para o Master, bloqueado para os demais
+  await salvarPermissaoCard(usuarioId, modulo, (m && m.so_pessoa) ? perfil === 'admin' : (PERFIL_PADRAO[perfil]||[]).includes(modulo), perfil);
 }
 async function resetarTodasPermissoes(usuarioId, perfil) {
   if (!confirm('Voltar todas as permissões desta pessoa para o padrão do perfil ? As chaves de acesso e os aparelhos continuam como estão.')) return;

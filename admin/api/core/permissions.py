@@ -47,9 +47,10 @@ MODULOS_DISPONIVEIS = [
     {"id": "mural_publicar",     "grupo": "Gestão", "label": "Mural — Publicar avisos",        "desc": "Publica, edita e remove avisos do Mural (com imagem) e vê quem confirmou leitura — item Mural no Admin"},
     # (15/11/2026) RH: cadastro de colaboradores, função/HH, NRs e treinamentos, logins das plataformas EAD.
     {"id": "rh",                 "grupo": "RH", "label": "RH — Completo",                  "desc": "Fichas dos colaboradores (CPF, função e custo da hora), NRs e treinamentos, logins/senhas das plataformas EAD"},
-    # (02/12/2026) Fechamento mensal (comissões e, depois, recibos): dado financeiro pessoal. "so_pessoa" = só vale marcada
-    # para a pessoa em Permissões › Por pessoa — fica fora da matriz por perfil e o Master NÃO a recebe sozinho.
-    {"id": "rh_fechamento",      "grupo": "RH", "so_pessoa": True, "label": "RH — Fechamento mensal",  "desc": "Remuneração dos operadores e conferência das comissões do mês (valores em reais). Só vale marcada por pessoa — nem o perfil Master recebe sozinho"},
+    # (02/12/2026) Fechamento mensal (comissões e, depois, recibos): dado financeiro pessoal. "so_pessoa" = fica fora da
+    # matriz por perfil. (03/12/2026) O Master já vem liberado e pode ser BLOQUEADO por pessoa; os demais perfis só
+    # entram marcados em Permissões › Por pessoa.
+    {"id": "rh_fechamento",      "grupo": "RH", "so_pessoa": True, "label": "RH — Fechamento mensal",  "desc": "Remuneração dos operadores e conferência das comissões do mês (valores em reais). Master já vem liberado e pode ser bloqueado aqui; os demais só entram marcados por pessoa"},
     {"id": "rh_nr",              "grupo": "RH", "label": "RH — Ver NRs",                   "desc": "Só a situação das NRs de cada colaborador e o painel geral (sem CPF, custo da hora ou senhas)"},
 ]
 
