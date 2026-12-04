@@ -95,7 +95,7 @@ async def _componentes(F):
     filtro = _filtro_pai(F, params)
     comps = await ajard_query(f"""
         SELECT c.id, c.codigo, c.descricao, c.categoria, c.marca, c.modelo, c.posicao,
-               c.valor_aquisicao, c.vida_util_h, c.data_aquisicao,
+               c.valor_aquisicao, c.vida_util_h, c.data_aquisicao, c.localizacao,
                p.id AS pai_id, p.codigo AS pai_codigo, p.descricao AS pai_desc, p.medicao AS pai_medicao,
                p.horimetro_atual AS pai_horimetro, p.km_atual AS pai_km
           FROM operacional.equipamentos c
@@ -190,6 +190,7 @@ async def rel_sub_posicao(F):
         if c["pai_id"]:
             un = _un(c["pai_medicao"])
         out.append({"maquina": _onde(c), "maquina_desc": c["pai_desc"] if c["pai_id"] else None, "posicao": c["posicao"],
+                    "localizacao": None if c["pai_id"] else (c.get("localizacao") or SEM_LOCAL),   # (04/12/2026) onde está o que está solto
                     "componente": c["codigo"], "descricao": c["descricao"], "categoria": c["categoria"],
                     "marca": c["marca"], "modelo": c["modelo"],
                     "montado_em": _dia(aberta["data_montagem"]) if (aberta and c["pai_id"]) else None,
@@ -200,10 +201,42 @@ async def rel_sub_posicao(F):
 
 # (27/11/2026) ordem pedida: Componente e Descrição vêm antes da Posição (posição atual, trocas e previsão)
 COL_SUB_POSICAO = [("maquina", "Máquina", "txt"), ("maquina_desc", "Descrição da máquina", "txt"), ("componente", "Componente", "txt"),
-                   ("descricao", "Descrição", "txt"), ("posicao", "Posição", "txt"), ("categoria", "Categoria", "txt"),
+                   ("descricao", "Descrição", "txt"), ("posicao", "Posição", "txt"), ("localizacao", "Localização (solto)", "txt"), ("categoria", "Categoria", "txt"),
                    ("marca", "Marca", "txt"), ("modelo", "Modelo", "txt"), ("montado_em", "Montado em", "data"),
                    ("rodado", "Rodado nesta montagem", "num"), ("vida", "Vida acumulada", "num"), ("unidade", "Un.", "txt"),
                    ("ots_abertas", "OTs abertas", "int", "sum")]
+
+
+# ═════════════════════════ 1b · SOLTOS POR LOCALIZAÇÃO (04/12/2026) ═════════════════════════
+# O "estoque de pneus": o que está fora de máquina, agrupado pelo local onde foi deixado na desmontagem
+# (almoxarifado próprio ou local externo, como a borracharia). A coluna Qtde soma no rodapé.
+SEM_LOCAL = "— sem localização —"
+
+
+async def rel_sub_soltos(F):
+    comps, por_comp, _ = await _componentes(F)
+    abertas = await _ots_abertas([str(c["id"]) for c in comps if not c["pai_id"]])
+    out = []
+    for c in comps:
+        if c["pai_id"]:
+            continue
+        ms = por_comp.get(str(c["id"]), [])
+        vida, un, _aberta = _vida(ms)
+        ultima = ms[-1] if ms else None
+        out.append({"localizacao": c.get("localizacao") or SEM_LOCAL, "componente": c["codigo"], "descricao": c["descricao"],
+                    "categoria": c["categoria"], "marca": c["marca"], "modelo": c["modelo"],
+                    "saiu_de": ultima["pai_codigo"] if ultima else None,
+                    "solto_desde": _dia(ultima["data_desmontagem"]) if (ultima and ultima["data_desmontagem"]) else None,
+                    "vida": _r2(vida), "unidade": un, "ots_abertas": abertas.get(str(c["id"]), 0), "qtd": 1})
+    out.sort(key=lambda l: (l["localizacao"] == SEM_LOCAL, l["localizacao"] or "", l["componente"] or ""))
+    return out
+
+
+COL_SUB_SOLTOS = [("localizacao", "Localização", "txt"), ("componente", "Componente", "txt"), ("descricao", "Descrição", "txt"),
+                  ("categoria", "Categoria", "txt"), ("marca", "Marca", "txt"), ("modelo", "Modelo", "txt"),
+                  ("saiu_de", "Saiu de", "txt"), ("solto_desde", "Solto desde", "data"),
+                  ("vida", "Vida acumulada", "num"), ("unidade", "Un.", "txt"), ("ots_abertas", "OTs abertas", "int", "sum"),
+                  ("qtd", "Qtde", "int", "sum")]
 
 
 # ═════════════════════════ 2 · VIDA DOS COMPONENTES ═════════════════════════
@@ -397,6 +430,8 @@ COL_SUB_PREVISAO = [("situacao", "Situação", "txt"), ("maquina", "Máquina", "
 VISOES_SUBSISTEMAS = [
     {"v": "posicao", "t": "Posição atual", "fn": rel_sub_posicao, "cols": COL_SUB_POSICAO, "filtros": ["sistema", "objeto", "visao"],
      "sub": "fotografia de hoje: o que está montado em cada máquina e o que está solto"},
+    {"v": "soltos", "t": "Soltos por localização", "fn": rel_sub_soltos, "cols": COL_SUB_SOLTOS, "filtros": ["sistema", "objeto", "visao"],
+     "sub": "o estoque de componentes: o que está fora de máquina e em que local (almoxarifado, borracharia…)"},
     {"v": "vida", "t": "Vida dos componentes", "fn": rel_sub_vida, "cols": COL_SUB_VIDA, "filtros": ["sistema", "objeto", "visao"],
      "sub": "quanto cada componente já rodou, somando todas as máquinas, e o R$ por hora/km"},
     {"v": "trocas", "t": "Histórico de trocas", "fn": rel_sub_trocas, "cols": COL_SUB_TROCAS, "filtros": ["periodo", "sistema", "objeto", "visao"],

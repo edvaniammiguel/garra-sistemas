@@ -3366,7 +3366,7 @@ function renderSidebar(perfil, perms) {
             ✅ Checklist <span class="sb-ext-tag">↗</span>
           </div>
           <div class="sb-subitem" onclick="abrirModuloUrl('/manutencao', true)">
-            🔧 Manutenção <span class="sb-ext-tag">novo</span>
+            🔧 Manutenção <span class="sb-ext-tag">↗</span><!-- (04/12/2026) saiu a etiqueta "novo": módulo em produção -->
           </div>
         </div>
       </div>`;
@@ -3441,21 +3441,21 @@ const MODULOS_DASHBOARD = [
   {
     id: 'manutencao',
     icon: '🔧', nome: 'Manutenção', desc: 'OT · Preventiva · Materiais',
-    status: 'teste', badge: 'badge-orange',   // (21/10/2026) corretivas + materiais em teste com a oficina
+    status: 'producao', badge: 'badge-green',   // (04/12/2026) em produção, a pedido da Edvania
     url: '/manutencao',
     externo: true,
   },
   {
     id: 'pedir_ot',
     icon: '📨', nome: 'Pedir OT', desc: 'Pedido de manutenção · Minhas · Apontar execução',
-    status: 'teste', badge: 'badge-orange',
+    status: 'producao', badge: 'badge-green',   // (04/12/2026) em produção, a pedido da Edvania
     url: '/manutencao/pedido',
     externo: true,
   },
   {
     id: 'abastecimento',
     icon: '⛽', nome: 'Abastecimento', desc: 'Fotos da bomba e painel · leitura alimenta preventivas',
-    status: 'teste', badge: 'badge-orange',
+    status: 'producao', badge: 'badge-green',   // (04/12/2026) em produção, a pedido da Edvania
     url: '/abastecimento',
     externo: true,
   },

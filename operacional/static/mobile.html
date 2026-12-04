@@ -29,7 +29,7 @@
 </script>
 
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
 <meta name="theme-color" content="#1A2A5E"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -40,17 +40,11 @@
 <script src="/operacional/static/js/idb.js"></script>
 <script src="/operacional/static/js/pergunta-mural.js"></script><!-- (01/12/2026) Mural: pergunta Sim/Não na entrada -->
 <script>
-// (03/12/2026) Ajuste manual da barra de módulos (Minha conta › Tela), guardado neste aparelho. Aplica antes de desenhar.
-function navExtraLer(){ try { var v = parseInt(localStorage.getItem('garra_nav_extra') || '0', 10); return (v >= 0 && v <= 120) ? v : 0; } catch(e) { return 0; } }
-function navExtraAplicar(){ document.documentElement.style.setProperty('--nav-extra', navExtraLer() + 'px'); }
-function navExtraMudar(passo){
-  var v = Math.max(0, Math.min(120, navExtraLer() + passo));
-  try { localStorage.setItem('garra_nav_extra', String(v)); } catch(e) {}
-  navExtraAplicar();
-  var r = document.getElementById('nav-extra-rotulo'); if (r) r.textContent = v ? 'subiu ' + v : 'normal';
-}
-navExtraAplicar();
+// (04/12/2026) O ajuste manual "Subir / Descer" de 03/12 saiu: o app se ajusta sozinho (área segura do aparelho) e mostra
+// uma linha discreta quando há algo escondido (rolagem-discreta.js). Apaga o valor que algum aparelho tenha guardado.
+try { localStorage.removeItem('garra_nav_extra'); } catch(e) {}
 </script>
+<script src="/operacional/static/js/rolagem-discreta.js"></script>
 <style>
 /* ── RESET & BASE ── */
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -74,11 +68,11 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
   --radius:  12px;
   --shadow:  0 2px 12px rgba(26,42,94,.08);
   --nav-h:   64px;
-  /* (03/12/2026) Espaço que os botões do próprio celular ocupam embaixo (voltar / início). Em alguns aparelhos o app
-     instalado desenha por baixo deles e a barra de módulos ficava coberta. --baixo = o que o sistema informa +
-     o ajuste manual da pessoa (Minha conta › Tela), guardado no aparelho. Onde hoje está certo, os dois valem 0. */
-  --nav-extra: 0px;
-  --baixo: calc(env(safe-area-inset-bottom, 0px) + var(--nav-extra));
+  /* (04/12/2026) Área segura do aparelho. Com viewport-fit=cover o app ocupa a tela inteira (padrão atual do Android e
+     do iPhone) e o sistema informa quanto os botões de baixo e a barra de cima ocupam; o app deixa esse espaço livre.
+     Onde o aparelho não desenha por cima do app, os dois valem 0 e nada muda. */
+  --baixo: env(safe-area-inset-bottom, 0px);
+  --cima: env(safe-area-inset-top, 0px);
 }
 
 /* ── TELA LOGIN ── */
@@ -130,7 +124,7 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
 /* Header */
 .app-header{
   background:var(--blue);border-bottom:3px solid var(--orange);
-  padding:10px 16px;display:flex;align-items:center;justify-content:space-between;
+  padding:calc(10px + var(--cima)) 16px 10px;display:flex;align-items:center;justify-content:space-between;
   position:sticky;top:0;z-index:100;
 }
 .app-header-left{display:flex;align-items:center;gap:10px}
@@ -175,7 +169,7 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
 .nav-label{font-size:10px;font-weight:700;letter-spacing:.02em}
 
 /* Seções */
-.mod-section{display:none;min-height:calc(100dvh - 120px - var(--baixo))}
+.mod-section{display:none;min-height:calc(100dvh - 120px - var(--baixo) - var(--cima))}
 .mod-section.active{display:block}
 
 /* ── COMPONENTES COMUNS ── */
@@ -199,7 +193,7 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
 
 /* Checklist iframe */
 #sec-check, #sec-ext {
-  height: calc(100dvh - 120px - var(--baixo));
+  height: calc(100dvh - 120px - var(--baixo) - var(--cima));
   padding: 0 !important;
 }
 #sec-check.active, #sec-ext.active {
@@ -210,7 +204,7 @@ input,select,textarea{font-family:inherit;outline:none;border:none}
   width: 100%;
   flex: 1;
   height: 100%;
-  min-height: calc(100dvh - 120px - var(--baixo));
+  min-height: calc(100dvh - 120px - var(--baixo) - var(--cima));
   border: none;
   display: block;
   border-radius: 0;
@@ -2489,16 +2483,6 @@ function abrirPainelConta() {
           <div style="font-size:14px;font-weight:800;color:var(--blue)">${nome}</div>
           <div style="font-size:12px;color:var(--muted)">${login} · ${perfil}</div>
         </div>
-      </div>
-
-      <!-- 1a. TELA (03/12/2026): em alguns celulares os botões do aparelho cobrem a barra de módulos; aqui a pessoa sobe a barra -->
-      <div style="padding:12px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px">
-        <div style="flex:1;min-width:0">
-          <div style="font-size:12px;font-weight:700;color:var(--blue)">Barra de módulos coberta pelos botões do celular?</div>
-          <div style="font-size:11px;color:var(--muted)">Toque em Subir até ela aparecer inteira. Posição: <b id="nav-extra-rotulo">${navExtraLer() ? 'subiu ' + navExtraLer() : 'normal'}</b></div>
-        </div>
-        <button onclick="navExtraMudar(12)" style="padding:9px 12px;background:var(--blue);color:#fff;border-radius:8px;font-weight:700;font-size:12px">▲ Subir</button>
-        <button onclick="navExtraMudar(-12)" style="padding:9px 12px;background:#fff;color:var(--blue);border:1.5px solid var(--border);border-radius:8px;font-weight:700;font-size:12px">▼ Descer</button>
       </div>
 
       <!-- 1b. AVISOS (notificações do usuário) -->

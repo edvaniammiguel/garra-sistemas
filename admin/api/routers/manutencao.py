@@ -7531,9 +7531,14 @@ async def montar(pai_id: str, request: Request, payload=Depends(verificar_manute
                SET data_desmontagem=now(), leitura_pai_desmontagem=%s
                WHERE equipamento_id=%s AND data_desmontagem IS NULL""",
             (_leitura_de(dict(antigo)) if antigo else None, comp_id), fetch="none")
+    # (04/12/2026) Montado, o componente está onde a máquina está: a localização de "solto" (almoxarifado, borracharia…)
+    # é apagada, senão o pneu ficava no caminhão e ainda constava no estoque. A mudança vai para o Histórico de Utilização.
+    antes_loc = await _hist_util_snapshot(comp_id)
     await ajard_query(
-        "UPDATE operacional.equipamentos SET equipamento_pai=%s, posicao=%s, atualizado_em=now() WHERE id=%s",
+        "UPDATE operacional.equipamentos SET equipamento_pai=%s, posicao=%s, localizacao=NULL, atualizado_em=now() WHERE id=%s",
         (pai_id, posicao, comp_id), fetch="none")
+    if antes_loc:
+        await _hist_util_gravar(comp_id, antes_loc, {"localizacao": None}, uid)
     await ajard_query(
         """INSERT INTO manutencao.montagens
              (equipamento_id, pai_id, posicao, leitura_pai_montagem, usuario_id, observacao)
@@ -7545,13 +7550,28 @@ async def montar(pai_id: str, request: Request, payload=Depends(verificar_manute
 
 @router.post("/manutencao/api/equipamentos/{comp_id}/desmontar")
 async def desmontar(comp_id: str, request: Request, payload=Depends(verificar_manutencao)):
-    """Desmonta: fecha o registro com a leitura do pai e solta o vínculo."""
+    """Desmonta: fecha o registro com a leitura do pai e solta o vínculo.
+    (04/12/2026) Exige PARA ONDE o componente vai — um local do cadastro de Localizações (almoxarifado próprio ou
+    local externo, como a borracharia). Sem isso o pneu solto ficava sem endereço e não dava para ver o estoque de pneus."""
     await _garantir_montagens()
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
     comp = await ajard_query(
         "SELECT id, codigo, equipamento_pai FROM operacional.equipamentos WHERE id=%s",
         (comp_id,), fetch="one")
     if not comp or not comp["equipamento_pai"]:
         raise HTTPException(status_code=400, detail="Componente não está montado em ninguém")
+    destino = str((d or {}).get("localizacao") or "").strip()
+    if not destino:
+        raise HTTPException(status_code=400, detail="Informe para onde o componente vai (localização)")
+    local = await ajard_query(
+        "SELECT nome FROM manutencao.almoxarifados WHERE ativo=true AND (upper(codigo)=upper(%s) OR upper(nome)=upper(%s)) ORDER BY codigo LIMIT 1",
+        (destino, destino), fetch="one")
+    if not local:
+        raise HTTPException(status_code=400, detail=f"Localização “{destino}” não está no cadastro de Localizações")
+    antes_loc = await _hist_util_snapshot(comp_id)
     pai = await ajard_query(
         "SELECT medicao, horimetro_atual, km_atual FROM operacional.equipamentos WHERE id=%s",
         (comp["equipamento_pai"],), fetch="one")
@@ -7561,9 +7581,11 @@ async def desmontar(comp_id: str, request: Request, payload=Depends(verificar_ma
            WHERE equipamento_id=%s AND data_desmontagem IS NULL""",
         (_leitura_de(dict(pai)) if pai else None, comp_id), fetch="none")
     await ajard_query(
-        "UPDATE operacional.equipamentos SET equipamento_pai=NULL, posicao=NULL, atualizado_em=now() WHERE id=%s",
-        (comp_id,), fetch="none")
-    return {"ok": True, "componente": comp["codigo"]}
+        "UPDATE operacional.equipamentos SET equipamento_pai=NULL, posicao=NULL, localizacao=%s, atualizado_em=now() WHERE id=%s",
+        (local["nome"], comp_id), fetch="none")
+    if antes_loc:
+        await _hist_util_gravar(comp_id, antes_loc, {"localizacao": local["nome"]}, await _usuario_id(payload))
+    return {"ok": True, "componente": comp["codigo"], "localizacao": local["nome"]}
 
 
 # ══ (20/10/2026) NOTAS DE MANUTENÇÃO — balcão financeiro das notinhas das OTs ══

@@ -2643,7 +2643,7 @@ const _NE_SEL = {
 };
 let _neSelItens = [];
 let _neSelCb = null;   // (22/10/2026) callback opcional: quem abriu o seletor recebe o item escolhido/cadastrado
-async function neSeletor(tipo, alvo, cb){
+async function neSeletor(tipo, alvo, cb, titulo){   // (04/12/2026) titulo opcional: quem abre pode dizer para que é a escolha
   const cfg = _NE_SEL[tipo]; if(!cfg) return; _neSelAlvo = alvo || null; _neSelTipo = tipo; _neSelCb = (typeof cb === 'function') ? cb : null;
   try { _neSelItens = await cfg.carregar(); } catch(e){ mostrarToast('\u274c '+e.message,'warn'); return; }
   _neSelItens.sort((a,b)=>String(a.nome||'').localeCompare(String(b.nome||'')));
@@ -2652,7 +2652,7 @@ async function neSeletor(tipo, alvo, cb){
      + '<td>'+_esc(it.nome)+'</td></tr>').join('');
   const html = '<div id="ne-sel" style="position:fixed;inset:0;background:rgba(10,16,40,.45);z-index:9999;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">'
     + '<div style="background:#fff;border-radius:10px;width:600px;max-width:95vw;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.3)">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #e3e6f0"><b style="color:#1A2A5E">'+cfg.icone+'&nbsp; '+cfg.titulo+'</b><button class="btn" onclick="document.getElementById(\'ne-sel\').remove()">\u2715</button></div>'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #e3e6f0"><b style="color:#1A2A5E">'+cfg.icone+'&nbsp; '+_esc(titulo || cfg.titulo)+'</b><button class="btn" onclick="document.getElementById(\'ne-sel\').remove()">\u2715</button></div>'
     + '<div style="padding:8px 14px;display:flex;gap:8px;align-items:center;border-bottom:1px solid #e3e6f0">'
     + (cfg.novo ? '<button class="btn" title="Novo cadastro sem sair da ficha" onclick="neSelNovo(\''+tipo+'\')">\u2795 Novo</button>' : '')
     + '<input id="ne-sel-busca" placeholder="Procurar\u2026" style="flex:1" oninput="neSelFiltrar(this.value)"><button class="btn" onclick="document.getElementById(\'ne-sel-busca\').value=\'\';neSelFiltrar(\'\')">Limpar Filtro</button>'
@@ -3102,14 +3102,18 @@ async function subMontar(paiId, forcar){
     }
     mostrarToast('\u274c '+e.message,'warn'); }
 }
-async function subDesmontar(compId, voltarPara){
-  if (!confirm('Desmontar o componente? O hist\u00f3rico fecha com a leitura atual do pai.')) return;
-  try {
-    const r = await mntFetch('/manutencao/api/equipamentos/'+compId+'/desmontar', { method:'POST', body:'{}' });
-    mostrarToast('\u2934 '+r.componente+' desmontado', 'ok');
-    equipSubsistemas(voltarPara || compId);
-    carregarSemaforosReais();
-  } catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
+// (04/12/2026) Desmontar pede PARA ONDE o componente vai (obrigatório): abre a lista de Localizações — almoxarifado
+// próprio ou local externo, como a borracharia; o "+ Novo" cadastra um local na hora. Fechar a lista cancela.
+// É essa localização que monta o "estoque de pneus" (Relatórios › Subsistemas › Soltos por localização).
+function subDesmontar(compId, voltarPara){
+  neSeletor('loc', null, async it => {
+    try {
+      const r = await mntFetch('/manutencao/api/equipamentos/'+compId+'/desmontar', { method:'POST', body: JSON.stringify({ localizacao: it.nome }) });
+      mostrarToast('\u2934 '+r.componente+' desmontado \u2192 '+(r.localizacao||it.nome), 'ok');
+      equipSubsistemas(voltarPara || compId);
+      carregarSemaforosReais();
+    } catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
+  }, 'Desmontar \u2014 para onde vai o componente?');
 }
 /* ══ ABASTECIMENTOS do equipamento — lista + registro com fotos (30/08) ══ */
 let _abExtr = {};

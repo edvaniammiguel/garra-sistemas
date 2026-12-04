@@ -14,7 +14,7 @@
  */
 
 const CACHE_NAME = 'garra-operacional-v33';   // (01/12/2026) Mural: pergunta Sim/Não na entrada do app
-const ASSETS_CACHE = 'garra-assets-v89';  // (03/12/2026) mobile: barra de módulos acima dos botões do celular //  // (02/12/2026) pergunta-mural.js avisa o app quando o acesso foi encerrado (desligamento) //  // (02/12/2026) pergunta-mural.js: estilos com nome próprio (gpm-) — não colidem mais com o calendário
+const ASSETS_CACHE = 'garra-assets-v90';  // (04/12/2026) app: área segura automática + rolagem discreta (saiu o Subir/Descer)
 const OFFLINE_PAGE = '/operacional/offline.html';
 
 // Assets que devem sempre estar em cache (shell)
@@ -25,6 +25,7 @@ const PRECACHE_ASSETS = [
   '/operacional/static/js/idb.js',
   '/operacional/static/js/offline-ui.js',
   '/operacional/static/js/pergunta-mural.js',
+  '/operacional/static/js/rolagem-discreta.js',   // (04/12/2026)
   '/mobile/manifest.json',
   '/static/icons/favicon.ico',
   '/static/icons/icon-192.png',

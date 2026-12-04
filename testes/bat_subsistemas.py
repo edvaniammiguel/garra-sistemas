@@ -22,6 +22,17 @@ def _horimetro(v):
     sql("update operacional.equipamentos set horimetro_atual=$1 where id=$2::uuid", v, EST["maq"])
 
 
+LOCAL_COD, LOCAL_NOME = "BATLOC", "BAT Borracharia externa"
+
+
+def _local():
+    """Local de teste no cadastro de Localizações (desmontar exige um destino desde 04/12/2026)."""
+    if not sql1("select 1 as x from manutencao.almoxarifados where codigo=$1", LOCAL_COD):
+        status(chamar("admin", "POST", "/manutencao/api/almoxarifados", {"codigo": LOCAL_COD, "nome": LOCAL_NOME}), 200, "cadastrar o local de teste")
+    sql("update manutencao.almoxarifados set ativo=true, nome=$2 where codigo=$1", LOCAL_COD, LOCAL_NOME)
+    return LOCAL_COD
+
+
 def _limpar():
     ids = [EST[k] for k in ("maq", "p1", "p2", "p3")]
     for i in ids:
@@ -47,7 +58,7 @@ def posicao_vida_trocas():
     _horimetro(1000)
     status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['maq']}/montar", {"componente_id": EST["p1"], "posicao": "DE", "forcar": True}), 200, "montar P1")
     _horimetro(1500)
-    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['p1']}/desmontar", {}), 200, "desmontar P1")
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['p1']}/desmontar", {"localizacao": _local()}), 200, "desmontar P1")
     status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['maq']}/montar", {"componente_id": EST["p2"], "posicao": "DE", "forcar": True}), 200, "montar P2")
     _horimetro(1700)
 
@@ -129,6 +140,52 @@ def custo_previsao():
     grupo = [g for g in cat["grupos"] if g["grupo"] == "Subsistemas"]
     assert grupo and len(grupo[0]["itens"]) == 1, "Subsistemas devia ser um item só no menu"
     igual([g["grupo"] for g in cat["grupos"]][:2], ["Custos", "Subsistemas"], "Subsistemas vem logo abaixo de Custos no menu")
-    igual([v["v"] for v in grupo[0]["itens"][0]["visoes"]], ["posicao", "vida", "trocas", "custo", "previsao"], "opções do campo Mostrar")
+    igual([v["v"] for v in grupo[0]["itens"][0]["visoes"]], ["posicao", "soltos", "vida", "trocas", "custo", "previsao"], "opções do campo Mostrar")   # (04/12/2026) + Soltos por localização
     status(chamar("op1", "GET", "/manutencao/api/relatorios/subsistemas"), 403, "operador sem Manutenção pedindo o relatório")
     _limpar()
+
+
+# (04/12/2026) Pedido da Edvania: pneu solto tem de ter endereço, para dar para ver o estoque de pneus.
+@teste("Subsistemas", "desmontar exige o destino (local do cadastro); montar apaga a localização; relatório Soltos por localização")
+def desmontar_pede_destino():
+    maq, p1 = equipamento_bat(MAQ, "h"), equipamento_bat(P1, "h")
+    loc = lambda: sql1("select localizacao, equipamento_pai::text as pai from operacional.equipamentos where id=$1::uuid", p1)
+    rota_m, rota_d = f"/manutencao/api/equipamentos/{maq}/montar", f"/manutencao/api/equipamentos/{p1}/desmontar"
+    try:
+        _local()
+        sql("delete from manutencao.montagens where equipamento_id=$1::uuid", p1)
+        sql("update operacional.equipamentos set equipamento_pai=null, posicao=null, localizacao=$2 where id=$1::uuid", p1, LOCAL_NOME)
+        sql("delete from manutencao.equipamento_hist_utilizacao where equipamento_id=$1::uuid", p1)
+        # montar: o componente passa a estar onde a máquina está — a localização de solto é apagada
+        status(chamar("admin", "POST", rota_m, {"componente_id": p1, "posicao": "DE", "forcar": True}), 200, "montar")
+        igual(loc()["localizacao"], None, "localização depois de montar")
+        # desmontar sem destino, ou com destino fora do cadastro: recusa e nada muda
+        r = chamar("admin", "POST", rota_d, {})
+        status(r, 400, "desmontar sem destino"); assert "para onde" in str(r[1]).lower(), "a recusa não pede o destino: " + str(r[1])
+        status(chamar("admin", "POST", rota_d, {"localizacao": "   "}), 400, "desmontar com destino em branco")
+        status(chamar("admin", "POST", rota_d, {"localizacao": "LUGAR QUE NAO EXISTE"}), 400, "desmontar com destino fora do cadastro")
+        igual(loc()["pai"], maq, "continua montado depois das recusas")
+        # pelo código do local: grava o NOME (o mesmo que a ficha do equipamento guarda)
+        r = status(chamar("admin", "POST", rota_d, {"localizacao": LOCAL_COD.lower()}), 200, "desmontar com destino")
+        igual(r["localizacao"], LOCAL_NOME, "destino devolvido")
+        igual(loc()["localizacao"], LOCAL_NOME, "localização gravada no componente"); igual(loc()["pai"], None, "componente solto")
+        hist = sql("select valor_de, valor_para from manutencao.equipamento_hist_utilizacao where equipamento_id=$1::uuid and campo='localizacao' order by criado_em", p1)
+        igual([(h["valor_de"], h["valor_para"]) for h in hist], [(LOCAL_NOME, None), (None, LOCAL_NOME)], "histórico de utilização (montou: saiu do local; desmontou: voltou)")
+        # relatórios: coluna Localização na Posição atual e a visão Soltos por localização
+        pos = status(chamar("admin", "GET", "/manutencao/api/relatorios/subsistemas?visao=posicao"), 200, "posição atual")
+        assert "localizacao" in [c["k"] for c in pos["colunas"]], "Posição atual sem a coluna Localização"
+        igual(_linha(pos, P1)["localizacao"], LOCAL_NOME, "localização do solto na Posição atual")
+        sol = status(chamar("admin", "GET", "/manutencao/api/relatorios/subsistemas?visao=soltos"), 200, "soltos por localização")
+        l = _linha(sol, P1)
+        igual(l["localizacao"], LOCAL_NOME, "local no relatório de soltos"); igual(l["saiu_de"], MAQ, "de onde saiu"); igual(l["qtd"], 1, "quantidade")
+        assert all(not str(x.get("componente", "")).startswith(MAQ) for x in sol["linhas"]), "máquina apareceu entre os soltos"
+        # local desativado deixa de ser aceito
+        status(chamar("admin", "POST", rota_m, {"componente_id": p1, "posicao": "DE", "forcar": True}), 200, "montar de novo")
+        sql("update manutencao.almoxarifados set ativo=false where codigo=$1", LOCAL_COD)
+        status(chamar("admin", "POST", rota_d, {"localizacao": LOCAL_COD}), 400, "desmontar para local desativado")
+    finally:
+        sql("delete from manutencao.montagens where equipamento_id=$1::uuid", p1)
+        sql("update operacional.equipamentos set equipamento_pai=null, posicao=null, localizacao=null where id=$1::uuid", p1)
+        sql("delete from manutencao.equipamento_hist_utilizacao where equipamento_id=$1::uuid", p1)
+        sql("delete from manutencao.almoxarifados where codigo=$1", LOCAL_COD)
+

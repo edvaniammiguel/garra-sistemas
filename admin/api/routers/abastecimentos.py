@@ -1508,6 +1508,7 @@ async def excluir(ab_id: str, payload=Depends(verificar_token)):
 # ── PÁGINA (inline — autocontida, padrão pedido-mobile) ──────────────
 _PAGINA = r"""<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Garra — Abastecimento</title>
+<script src="/operacional/static/js/rolagem-discreta.js"></script><!-- (04/12/2026) linha discreta quando há conteúdo escondido (só em tela de toque) -->
 <style>
 /* (13/10/2026) Repaginação visual — mesmas cores Garra (azul #1A2A5E / laranja
    #E8820C), ids, classes e funções intactos. Só aparência. */
