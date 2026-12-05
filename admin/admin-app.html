@@ -340,6 +340,7 @@ label:has(> input[type=checkbox]), label:has(> input[type=radio]) { cursor: poin
 input::-webkit-calendar-picker-indicator { cursor: pointer; }
 button:disabled, select:disabled, input:disabled, [aria-disabled=true] { cursor: not-allowed; }
 </style>
+<script src="/operacional/static/js/aparelho-jeito.js"></script><!-- (05/12/2026) ajuda o servidor a reconhecer o mesmo aparelho depois de uma limpeza de dados do navegador -->
 </head>
 <body>
 
@@ -2514,7 +2515,7 @@ function acxBlocoAparelhos() {
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-top:1px solid #F1F5F9;${d.ativo?'':'opacity:.6'}">
       <div style="flex:1;min-width:200px">
         <input value="${esc(d.apelido||'')}" placeholder="Nome do aparelho (ex.: Celular da empresa)" onchange="acxSalvarDisp('${d.id}',{apelido:this.value})" style="${ACX_INP};width:100%" aria-label="Nome do aparelho"/>
-        <div style="font-size:11px;color:var(--muted);margin-top:3px">${esc(acxResumoUA(d.user_agent))}${d.biometria?' · com digital':''} · último uso ${esc(acxData(d.ultimo_uso))}${d.ativo?'':' · <b style="color:var(--red)">revogado</b>'}${d.usado_por?` · <b style="color:var(--blue)">também usado por ${esc(d.usado_por)}</b>`:''}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:3px">${esc(acxResumoUA(d.user_agent))}${d.modelo?' · '+esc(d.modelo):''}${d.biometria?' · com digital':''} · último uso ${esc(acxData(d.ultimo_uso))}${d.reconhecimentos?' · reconhecido de volta '+d.reconhecimentos+'× (último '+esc(acxData(d.reconhecido_em))+')':'' /* (05/12/2026) o aparelho voltou sem a marca do navegador e foi reconhecido */}${d.ativo?'':' · <b style="color:var(--red)">revogado</b>'}${d.usado_por?` · <b style="color:var(--blue)">também usado por ${esc(d.usado_por)}</b>`:''}</div>
       </div>
       <select onchange="acxSalvarDisp('${d.id}',{classificacao:this.value})" style="${ACX_INP}" ${d.ativo?'':'disabled'} aria-label="Classificação">
         ${Object.entries(ACX_DISP).map(([k,lb]) => `<option value="${k}" ${k===d.classificacao?'selected':''}>${lb}</option>`).join('')}

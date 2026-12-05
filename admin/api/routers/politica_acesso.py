@@ -102,6 +102,7 @@ async def acesso_usuario(uid: str, payload=Depends(verificar_admin)):
                           (uid,), fetch="one")
     disps = await ajard_query("""SELECT d.id, d.classificacao, d.apelido, d.user_agent, (d.credential_id IS NOT NULL) AS biometria,
                                         d.criado_em, d.ultimo_uso, d.ativo, d.revogado_em,
+                                        split_part(COALESCE(d.jeito,''), '|', 2) AS modelo, d.reconhecimentos, d.reconhecido_em,   -- (05/12/2026)
                                         (SELECT string_agg(COALESCE(u.nome, u.login), ', ' ORDER BY u.nome)
                                            FROM public.acesso_dispositivos o JOIN public.usuarios_garra u ON u.id=o.usuario_id
                                           WHERE o.chave_hash=d.chave_hash AND o.usuario_id<>d.usuario_id) AS usado_por

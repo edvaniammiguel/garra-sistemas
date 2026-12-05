@@ -26,14 +26,30 @@ Sem configuração, por baixo:
     só nos aparelhos corporativos.
   • Aparelho novo: quando alguém que já tinha aparelho conhecido entra num aparelho que o sistema nunca viu, os
     Administradores recebem o aviso "aparelho_novo" (não bloqueia; o primeiro aparelho de cada pessoa é silencioso).
+
+(05/12/2026) RECONHECER O APARELHO DE VOLTA. O cookie some quando o celular limpa os dados do navegador (caso real:
+um operador virava "aparelho novo" a cada 1–4 dias). A decisão da Edvania foi não interferir no aparelho da pessoa
+e preparar o sistema. Princípio: sinal fraco dá conforto, nunca confiança.
+  • "Jeito" do aparelho = modelo, sistema e tela, enviados pelo navegador no cookie `garra_jeito` (aparelho-jeito.js).
+    É dado técnico, declarado pelo próprio navegador: serve para reconhecer, NÃO para provar.
+  • Login por senha sem o cookie: se a pessoa tem um aparelho "Pessoal" ou "Não classificado" com o mesmo jeito, é o
+    mesmo aparelho — o registro continua (nome, classificação, revogação) e não há aviso. "Da empresa" NUNCA é
+    reconhecido só pelo jeito: ninguém ganha acesso de empresa por ter um celular igual.
+  • Login por biometria sem o cookie: reconhece pelo registro em que aquela biometria foi usada. Para "Da empresa"
+    exige também o mesmo jeito (biometria pode estar sincronizada em outro aparelho da mesma conta).
+  • Sessão aberta e cookie sumiu (renovar): regrava o cookie no mesmo registro, se não for "Da empresa".
+  • Aparelho revogado reconhecido continua revogado. Cada reconhecimento fica contado no registro (quando, quantas
+    vezes, por qual sinal) e aparece na lista de aparelhos do Admin.
 """
 import base64
 import contextvars
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time as _time
+from urllib.parse import unquote
 from datetime import datetime, date, time as dtime, timedelta
 
 from .config import JWT_SECRET
@@ -71,6 +87,10 @@ CREATE TABLE IF NOT EXISTS public.acesso_dispositivos (
     UNIQUE (usuario_id, chave_hash)
 );
 ALTER TABLE public.acesso_dispositivos ADD COLUMN IF NOT EXISTS substituido_por UUID;
+ALTER TABLE public.acesso_dispositivos ADD COLUMN IF NOT EXISTS jeito TEXT;
+ALTER TABLE public.acesso_dispositivos ADD COLUMN IF NOT EXISTS reconhecido_em TIMESTAMPTZ;
+ALTER TABLE public.acesso_dispositivos ADD COLUMN IF NOT EXISTS reconhecido_por TEXT;
+ALTER TABLE public.acesso_dispositivos ADD COLUMN IF NOT EXISTS reconhecimentos INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS public.acesso_pessoa (
     usuario_id UUID PRIMARY KEY REFERENCES public.usuarios_garra(id),
     so_empresa BOOLEAN NOT NULL DEFAULT false,
@@ -561,14 +581,79 @@ async def _avisar_aparelho_novo(usuario_id, ua):
         print("acesso_politica: falha ao avisar aparelho novo:", e)
 
 
-async def tocar_dispositivo(disp_id):
-    """Abriu o app já logado (renovar): atualiza o 'último uso' do aparelho — a mesma linha, só a hora."""
+async def tocar_dispositivo(disp_id, jeito: str = None):
+    """Abriu o app já logado (renovar): atualiza o 'último uso' do aparelho — a mesma linha, só a hora.
+    (05/12/2026) Aproveita para aprender o jeito do aparelho (é assim que os aparelhos já cadastrados passam a tê-lo)."""
     if not disp_id:
         return
     try:
-        await ajard_query("UPDATE public.acesso_dispositivos SET ultimo_uso=now() WHERE id=%s", (disp_id,), fetch="none")
+        await ajard_query("UPDATE public.acesso_dispositivos SET ultimo_uso=now(), jeito=COALESCE(%s, jeito) WHERE id=%s", (jeito, disp_id), fetch="none")
     except Exception:
         pass
+
+
+# ── (05/12/2026) Reconhecer o aparelho de volta ──────────────────────────────────────────────────────────────────
+COOKIE_JEITO = "garra_jeito"
+_RE_JEITO = re.compile(r"^v1\|[\w .\-+()/]{0,40}\|[\w ]{0,20}\|\d{2,5}x\d{2,5}\|\d(\.\d{1,2})?$")
+_NAO_ELEVA = ("pessoal", "nao_classificado")     # só estes podem ser reconhecidos por sinal fraco
+
+
+def jeito_do_pedido(request):
+    """O jeito do aparelho que o navegador declarou (modelo|sistema|tela|densidade), ou None se não veio ou veio torto."""
+    try:
+        v = unquote(request.cookies.get(COOKIE_JEITO) or "")[:90]
+        return v if _RE_JEITO.match(v) else None
+    except Exception:
+        return None
+
+
+def modelo_do_jeito(jeito):
+    p = (jeito or "").split("|")
+    return p[1].strip() if len(p) > 1 else ""
+
+
+async def _rechavear(row_id, usuario_id, request, response, por):
+    """O aparelho foi reconhecido sem o cookie: o MESMO registro ganha uma chave nova e o navegador, o cookie dela.
+    O id do registro não muda — os tokens em uso, o nome, a classificação e a revogação continuam valendo."""
+    chave = await _chave_primeiro_contato(request, usuario_id)
+    h = _hash(chave)
+    ua = (request.headers.get("user-agent") or "")[:300]
+    await ajard_query(
+        """UPDATE public.acesso_dispositivos SET chave_hash=%s, ultimo_uso=now(), user_agent=%s, jeito=COALESCE(%s, jeito),
+                  reconhecido_em=now(), reconhecido_por=%s, reconhecimentos=reconhecimentos+1
+            WHERE id=%s AND chave_hash<>%s
+              AND NOT EXISTS (SELECT 1 FROM public.acesso_dispositivos x WHERE x.usuario_id=%s AND x.chave_hash=%s AND x.id<>%s)""",
+        (h, ua, jeito_do_pedido(request), por, row_id, h, usuario_id, h, row_id), fetch="none")
+    fica = await ajard_query("SELECT id FROM public.acesso_dispositivos WHERE usuario_id=%s AND chave_hash=%s", (usuario_id, h), fetch="one")
+    seguro = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    response.set_cookie(COOKIE_DISP, chave, max_age=COOKIE_MAX_AGE, httponly=True, secure=seguro, samesite="lax", path="/")
+    _cache_disp.clear()
+    return str(fica["id"]) if fica else str(row_id)
+
+
+async def _reconhecer_sem_cookie(request, usuario_id, credential_id):
+    """Login sem cookie: devolve (registro, sinal) se este aparelho já é conhecido da pessoa, ou (None, None)."""
+    jeito = jeito_do_pedido(request)
+    familia = _resumo_ua(request.headers.get("user-agent") or "")
+    if credential_id:
+        c = await ajard_query(
+            """SELECT id, classificacao, jeito, user_agent FROM public.acesso_dispositivos
+                WHERE usuario_id=%s AND credential_id=%s AND substituido_por IS NULL ORDER BY ultimo_uso DESC LIMIT 1""",
+            (usuario_id, credential_id), fetch="one")
+        if c and _resumo_ua(c.get("user_agent") or "") == familia and (
+                c["classificacao"] in _NAO_ELEVA or (jeito and c.get("jeito") == jeito)):
+            return c["id"], "biometria"
+    if jeito:
+        cs = await ajard_query(
+            """SELECT id, user_agent FROM public.acesso_dispositivos
+                WHERE usuario_id=%s AND jeito=%s AND substituido_por IS NULL AND classificacao = ANY(%s)
+                ORDER BY ultimo_uso DESC""", (usuario_id, jeito, list(_NAO_ELEVA))) or []
+        cs = [c for c in cs if _resumo_ua(c.get("user_agent") or "") == familia]
+        if cs:
+            for velho in cs[1:]:      # o mesmo aparelho registrado mais de uma vez (antes desta melhoria): fica o mais recente
+                await ajard_query("UPDATE public.acesso_dispositivos SET substituido_por=%s WHERE id=%s", (cs[0]["id"], velho["id"]), fetch="none")
+            return cs[0]["id"], "jeito"
+    return None, None
 
 
 JANELA_1O_CONTATO_S = 10      # (23/11/2026) segundos em que pedidos sem cookie da mesma pessoa/navegador/rede são o mesmo aparelho
@@ -617,7 +702,7 @@ async def conciliar_dispositivo(request, response, disp_id):
     if not disp_id:
         return disp_id
     try:
-        tok = await ajard_query("""SELECT id, usuario_id, chave_hash, classificacao, apelido, ativo, substituido_por, user_agent
+        tok = await ajard_query("""SELECT id, usuario_id, chave_hash, classificacao, apelido, ativo, substituido_por, user_agent, jeito
                                      FROM public.acesso_dispositivos WHERE id=%s""", (disp_id,), fetch="one")
         if not tok:
             return disp_id
@@ -625,6 +710,14 @@ async def conciliar_dispositivo(request, response, disp_id):
             return str(tok["substituido_por"])
         chave = request.cookies.get(COOKIE_DISP)
         if not chave or len(chave) < 32:
+            # (05/12/2026) O cookie sumiu (limpeza de dados do navegador) mas a sessão continua aberta: regrava o cookie
+            # no MESMO registro, senão o próximo login viraria "aparelho novo". Não vale para "Da empresa" (a marca de
+            # empresa não é replantada sem prova) nem se o navegador mudou de tipo ou o jeito do aparelho não confere.
+            jeito = jeito_do_pedido(request)
+            if (tok["classificacao"] in _NAO_ELEVA
+                    and _resumo_ua(tok.get("user_agent") or "") == _resumo_ua(request.headers.get("user-agent") or "")
+                    and (not tok.get("jeito") or not jeito or tok["jeito"] == jeito)):
+                return await _rechavear(tok["id"], tok["usuario_id"], request, response, "sessao")
             return disp_id
         h = _hash(chave)
         if tok["chave_hash"] == h:
@@ -670,7 +763,15 @@ async def vincular_dispositivo(request, response, usuario_id, credential_id: str
     try:
         await garantir_tabelas_acesso()
         chave = request.cookies.get(COOKIE_DISP)
+        jeito = jeito_do_pedido(request)
         if not chave or len(chave) < 32:
+            # (05/12/2026) antes de tratar como aparelho novo, vê se a pessoa já tem este aparelho (biometria ou jeito)
+            conhecido, sinal = await _reconhecer_sem_cookie(request, usuario_id, credential_id)
+            if conhecido:
+                fica = await _rechavear(conhecido, usuario_id, request, response, sinal)
+                if credential_id:
+                    await ajard_query("UPDATE public.acesso_dispositivos SET credential_id=%s WHERE id=%s", (credential_id, fica), fetch="none")
+                return fica
             chave = await _chave_primeiro_contato(request, usuario_id)
         seguro = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
         response.set_cookie(COOKIE_DISP, chave, max_age=COOKIE_MAX_AGE, httponly=True,
@@ -683,14 +784,14 @@ async def vincular_dispositivo(request, response, usuario_id, credential_id: str
             """SELECT classificacao, apelido, ativo FROM public.acesso_dispositivos WHERE chave_hash=%s AND substituido_por IS NULL
                 ORDER BY (classificacao <> 'nao_classificado') DESC, ultimo_uso DESC LIMIT 1""", (h,), fetch="one")
         row = await ajard_query(
-            """INSERT INTO public.acesso_dispositivos (usuario_id, chave_hash, classificacao, apelido, ativo, user_agent, credential_id)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)
+            """INSERT INTO public.acesso_dispositivos (usuario_id, chave_hash, classificacao, apelido, ativo, user_agent, credential_id, jeito)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT (usuario_id, chave_hash) DO UPDATE
-                  SET ultimo_uso=now(), user_agent=EXCLUDED.user_agent,
+                  SET ultimo_uso=now(), user_agent=EXCLUDED.user_agent, jeito=COALESCE(EXCLUDED.jeito, public.acesso_dispositivos.jeito),
                       credential_id=COALESCE(EXCLUDED.credential_id, public.acesso_dispositivos.credential_id)
                RETURNING id, (xmax = 0) AS novo""",
             (usuario_id, h, herda["classificacao"] if herda else "nao_classificado", herda["apelido"] if herda else "",
-             herda["ativo"] if herda else True, ua, credential_id), fetch="one")
+             herda["ativo"] if herda else True, ua, credential_id, jeito), fetch="one")
         if row and row.get("novo") and not herda and ja_tinha and ja_tinha["n"] > 0:
             await _avisar_aparelho_novo(usuario_id, ua)
         return str(row["id"]) if row else None
