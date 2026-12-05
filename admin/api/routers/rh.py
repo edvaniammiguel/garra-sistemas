@@ -367,9 +367,17 @@ async def pagina_rh():
 
 
 @router.get("/rh/api/eu")
-async def rh_eu(payload=Depends(verificar_rh_ver)):
+async def rh_eu(payload=Depends(verificar_token)):
+    """(05/12/2026) A página do RH abre também para quem só tem "RH — Entregar EPI": pode_ver=False e pode_epi=True
+    mostram só a tela de entrega (rh-epi.js). As demais rotas continuam exigindo rh ou rh_nr."""
+    pode_rh = await _eh_rh(payload)
+    pode_ver = pode_rh or await tem_modulo(payload, {"rh_nr"})
+    pode_epi = pode_rh or await tem_modulo(payload, {"rh_epi"})
+    if not (pode_ver or pode_epi):
+        raise HTTPException(status_code=403, detail="Sem permissão para o módulo RH")
     await garantir_rh()
-    return {"nome": payload.get("nome"), "pode_rh": await _eh_rh(payload), "admin": (payload.get("perfil") or "") == "admin"}
+    return {"nome": payload.get("nome"), "pode_rh": pode_rh, "pode_ver": pode_ver, "pode_epi": pode_epi,
+            "admin": (payload.get("perfil") or "") == "admin"}
 
 
 # ══════════════════════════════════════════════════════════════

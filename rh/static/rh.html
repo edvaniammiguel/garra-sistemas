@@ -232,6 +232,8 @@ table.pmz-grade tbody tr:hover td{background:#F8FAFD}
 
 <!-- (02/12/2026) Comissões — conferência do mês por operador. Tudo desta tela está em /operacional/static/js/rh-comissoes.js -->
 <section class="tela" id="t-com"><div id="com-corpo"></div></section>
+<!-- (05/12/2026) tela de quem só tem "RH — Entregar EPI": lista enxuta + EPI do colaborador (rh-epi.js) -->
+<section class="tela" id="t-epi"><div id="epi-corpo"></div></section>
 
 <section class="tela" id="t-par">
   <!-- (05/12/2026) Parametrizar com menu de tópicos: um assunto por vez, em largura total. Os ids par-* dos conteúdos não mudaram. -->
@@ -240,6 +242,8 @@ table.pmz-grade tbody tr:hover td{background:#F8FAFD}
       <input id="pmz-busca" placeholder="Buscar parâmetro" oninput="parBuscar(this.value)" aria-label="Buscar parâmetro">
       <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">Treinamentos<span class="pmz-seta" aria-hidden="true">▾</span></button>
         <div class="pmz-sub"><a href="#" data-p="nrs" data-b="nr norma treinamento curso reciclagem carga">NRs e treinamentos</a><a href="#" data-p="exig" data-b="cargo exigida exigencia falta">Exigidas por cargo</a><a href="#" data-p="ead" data-b="plataforma ead site curso">Plataformas EAD</a></div></div>
+      <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">EPI e uniforme<span class="pmz-seta" aria-hidden="true">▾</span></button>
+        <div class="pmz-sub"><a href="#" data-p="epiitens" data-b="epi uniforme item ca certificado botina capacete luva">Itens</a><a href="#" data-p="epiexig" data-b="epi cargo exigido basico especifico">Exigidos por cargo</a><a href="#" data-p="epifolha" data-b="epi folha ficha impressa razao social termo">Folha impressa</a></div></div>
       <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">Documentos<span class="pmz-seta" aria-hidden="true">▾</span></button>
         <div class="pmz-sub"><a href="#" data-p="cats" data-b="categoria pasta sigilosa vencimento documento">Categorias</a></div></div>
       <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">Colaboradores<span class="pmz-seta" aria-hidden="true">▾</span></button>
@@ -265,6 +269,10 @@ table.pmz-grade tbody tr:hover td{background:#F8FAFD}
         <div class="pmz-cab"><b>Plataformas EAD</b><button class="btn peq" onclick="platEditar()">+ Nova</button></div>
         <div id="par-plat" style="margin-top:8px"></div>
       </div>
+      <!-- (05/12/2026) EPI e uniforme: o conteúdo é desenhado por rh-epi.js -->
+      <div class="pmz-sec" data-p="epiitens"><div id="par-epi-itens"></div></div>
+      <div class="pmz-sec" data-p="epiexig"><div id="par-epi-exig"></div></div>
+      <div class="pmz-sec" data-p="epifolha"><div id="par-epi-folha"></div></div>
       <div class="pmz-sec" data-p="cats">
         <div class="pmz-cab"><b>Categorias de documentos</b><button class="btn peq" onclick="catEditar()">+ Nova</button></div>
         <div class="hint">São as “pastas” da aba Documentos. 🔒 Sigilosa = só RH completo, pede biometria e registra quem abriu. “Nomes de pasta” = como a subpasta se chama no servidor (importação em lote).</div>
@@ -325,7 +333,16 @@ let _lista = [], _atual = null, _ficha = null, _aba = 'dados';
 
 async function iniciar(){
   try { EU = await api('/rh/api/eu'); }
-  catch(e){ document.body.innerHTML = '<div class="vazio" style="margin-top:80px">' + esc(e.status === 403 ? 'Seu usuário não tem acesso ao RH. Peça a liberação em Admin › Permissões (RH — Completo ou RH — Ver NRs).' : e.message) + '</div>'; return; }
+  catch(e){ document.body.innerHTML = '<div class="vazio" style="margin-top:80px">' + esc(e.status === 403 ? 'Seu usuário não tem acesso ao RH. Peça a liberação em Admin › Permissões (RH — Completo, RH — Ver NRs ou RH — Entregar EPI).' : e.message) + '</div>'; return; }
+  // (05/12/2026) quem só tem "RH — Entregar EPI" (almoxarife, encarregado) vê apenas a tela de entrega: sem fichas, sem dados pessoais
+  if (!EU.pode_ver && EU.pode_epi) {
+    document.getElementById('eu').textContent = (EU.nome || '') + ' · entrega de EPI';
+    document.querySelector('.topo').style.display = 'none';
+    document.querySelectorAll('[onclick="guiaMenu(event)"]').forEach(b => b.style.display = 'none');   // os roteiros são das telas do RH completo
+    document.querySelectorAll('.tela').forEach(s => s.classList.toggle('on', s.id === 't-epi'));
+    RhEpi.entregador(document.getElementById('epi-corpo'));
+    return;
+  }
   document.getElementById('eu').textContent = (EU.nome || '') + (EU.pode_rh ? ' · RH completo' : ' · só NRs');
   if (!EU.pode_rh) _aba = 'nrs';   // quem só vê NRs abre a ficha direto nelas
   if (EU.pode_rh) { document.getElementById('bt-aniv').style.display = ''; document.getElementById('bt-fer').style.display = ''; document.getElementById('bt-par').style.display = ''; document.getElementById('acoes-lista').style.display = 'flex'; }
@@ -376,7 +393,7 @@ function desenharLista(){
 
 /* ══ FICHA ══ */
 const ABAS = [
-  ['dados', 'Dados'], ['funcao', 'Função e HH', 1], ['nrs', 'NRs e treinamentos'], ['ead', 'Plataformas EAD', 1], ['rem', 'Remuneração', 'fech'], ['docs', 'Documentos'], ['fam', 'Família', 1],
+  ['dados', 'Dados'], ['funcao', 'Função e HH', 1], ['nrs', 'NRs e treinamentos'], ['epi', 'EPI e uniforme', 'epi'], ['ead', 'Plataformas EAD', 1], ['rem', 'Remuneração', 'fech'], ['docs', 'Documentos'], ['fam', 'Família', 1],
 ];
 /* ══ FÉRIAS (19/11/2026) — só RH completo ══
    O servidor calcula os períodos pela data de admissão. Aqui: lista por prazo, programar/registrar férias,
@@ -598,7 +615,7 @@ async function abrir(id, aba){
   document.body.classList.add('ver-ficha'); window.scrollTo(0, 0);   // no celular a ficha ocupa a tela
   try { _ficha = await api('/rh/api/colaboradores/' + id); } catch(e){ toast('❌ ' + e.message); return; }
   if (aba) _aba = aba;
-  if (!EU.pode_rh && !['dados','nrs'].includes(_aba)) _aba = 'nrs';
+  if (!EU.pode_rh && !['dados','nrs'].concat(EU.pode_epi ? ['epi'] : []).includes(_aba)) _aba = 'nrs';
   desenharFicha();
 }
 function desenharFicha(){
@@ -612,9 +629,9 @@ function desenharFicha(){
     + (EU.pode_rh && f.situacao !== 'desligado' ? '<button class="btn peq" id="fic-desligar" onclick="RhDesligar.janela(_atual)">Desligar da empresa</button>' : '')
     + '</div>'
     + '<div class="abas">' + ABAS.map(([k, t, rh, futura]) => {
-        const bloq = rh === 'fech' ? !EU.pode_fech : (rh && !EU.pode_rh);   // (02/12/2026) 'fech' = permissão RH — Fechamento mensal
+        const bloq = rh === 'fech' ? !EU.pode_fech : rh === 'epi' ? !EU.pode_epi : (rh && !EU.pode_rh);   // (02/12/2026) 'fech' = RH — Fechamento mensal · (05/12/2026) 'epi' = RH completo ou RH — Entregar EPI
         if (bloq) return '';
-        return '<button class="' + (k === _aba ? 'on' : '') + '"' + (futura ? ' disabled title="Etapa 2"' : ' onclick="aba(\'' + k + '\')"') + '>' + (rh ? '🔒 ' : '') + t + '</button>';
+        return '<button class="' + (k === _aba ? 'on' : '') + '"' + (futura ? ' disabled title="Etapa 2"' : ' onclick="aba(\'' + k + '\')"') + '>' + (rh && rh !== 'epi' ? '🔒 ' : '') + t + '</button>';
       }).join('') + '</div>'
     + '<div class="fic-corpo" id="fic-corpo"></div>';
   aba(_aba);
@@ -622,7 +639,8 @@ function desenharFicha(){
 function aba(k){
   _aba = k;
   document.querySelectorAll('#ficha .abas button').forEach(b => b.classList.toggle('on', (b.getAttribute('onclick') || '').includes("'" + k + "'")));
-  ({ dados: abaDados, funcao: abaFuncao, nrs: abaNrs, ead: abaEad, docs: abaDocs, fam: abaFam, rem: () => RhComissoes.abaRemuneracao(_atual, document.getElementById('fic-corpo')) })[k]();
+  ({ dados: abaDados, funcao: abaFuncao, nrs: abaNrs, ead: abaEad, docs: abaDocs, fam: abaFam, rem: () => RhComissoes.abaRemuneracao(_atual, document.getElementById('fic-corpo')),
+     epi: () => RhEpi.aba(_atual, document.getElementById('fic-corpo')) })[k]();
 }
 const fld = (rot, html, extra) => '<div' + (extra ? ' ' + extra : '') + '><label class="f">' + rot + '</label>' + html + '</div>';
 
@@ -1324,6 +1342,9 @@ function parAbrir(p, viaClique){
   document.querySelectorAll('#t-par .pmz-sec').forEach(x => x.classList.toggle('on', x.dataset.p === p));
   if (viaClique && window.matchMedia('(max-width:820px)').matches) document.querySelector('#t-par .pmz-corpo').scrollIntoView({ behavior: 'smooth', block: 'start' });   // no celular o conteúdo fica abaixo do menu
   if (p === 'fer') RhComissoes.feriadosPainel(document.getElementById('par-fer'));
+  if (p === 'epiitens') RhEpi.parItens(document.getElementById('par-epi-itens'));     // (05/12/2026)
+  if (p === 'epiexig') RhEpi.parExig(document.getElementById('par-epi-exig'));
+  if (p === 'epifolha') RhEpi.parFolha(document.getElementById('par-epi-folha'));
 }
 function parBuscar(v){
   const t = v.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -1462,6 +1483,7 @@ iniciar();
 <!-- (15/11/2026) tour guiado "▶ Como fazer" — motor + roteiros desta tela -->
 <script src="/operacional/static/js/rh-comissoes.js?v=20261205"></script>
 <script src="/operacional/static/js/rh-desligamento.js?v=20261202"></script>
+<script src="/operacional/static/js/rh-epi.js?v=20261205"></script><!-- (05/12/2026) EPI e uniforme -->
 <script src="/operacional/static/js/guia.js"></script>
 <script src="/operacional/static/js/guias-rh.js?v=20261205"></script>
 </body>

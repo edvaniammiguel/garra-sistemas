@@ -3304,7 +3304,7 @@ function renderSidebar(perfil, perms) {
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
         Compras (OC)
       </div>` : '') +
-      ((temPerm('rh') || temPerm('rh_nr')) ? `
+      ((temPerm('rh') || temPerm('rh_nr') || temPerm('rh_epi')) ? `
       <div class="sb-item" onclick="abrirModuloUrl('/rh', true)">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         RH — Colaboradores
@@ -3420,7 +3420,7 @@ async function carregarFeed() {
 const MODULOS_DASHBOARD = [
   {
     // (15/11/2026) RH etapa 1: colaboradores, NRs e treinamentos, plataformas EAD
-    id: 'rh', ids: ['rh', 'rh_nr'],
+    id: 'rh', ids: ['rh', 'rh_nr', 'rh_epi'],   // (05/12/2026) rh_epi: só a entrega de EPI
     icon: '👥', nome: 'RH', desc: 'Colaboradores · NRs · Documentos',
     status: 'teste', badge: 'badge-orange',   // (15/11/2026) em teste: fichas, NRs e documentos no ar; EPI, ferramentas e comissões a seguir
     url: '/rh',

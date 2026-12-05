@@ -51,6 +51,8 @@ MODULOS_DISPONIVEIS = [
     # matriz por perfil. (03/12/2026) O Master já vem liberado e pode ser BLOQUEADO por pessoa; os demais perfis só
     # entram marcados em Permissões › Por pessoa.
     {"id": "rh_fechamento",      "grupo": "RH", "so_pessoa": True, "label": "RH — Fechamento mensal",  "desc": "Remuneração dos operadores e conferência das comissões do mês (valores em reais). Master já vem liberado e pode ser bloqueado aqui; os demais só entram marcados por pessoa"},
+    # (05/12/2026) Entrega de EPI e uniforme: para o almoxarife e os encarregados, que não têm o RH completo. Por pessoa.
+    {"id": "rh_epi",             "grupo": "RH", "so_pessoa": True, "label": "RH — Entregar EPI",       "desc": "Só o controle de EPI e uniforme de cada colaborador: registrar entrega e devolução e imprimir a folha para assinatura (sem CPF, documentos, custo da hora ou valores). Quem tem RH — Completo já pode."},
     {"id": "rh_nr",              "grupo": "RH", "label": "RH — Ver NRs",                   "desc": "Só a situação das NRs de cada colaborador e o painel geral (sem CPF, custo da hora ou senhas)"},
 ]
 

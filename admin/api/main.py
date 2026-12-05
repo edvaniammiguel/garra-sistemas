@@ -872,6 +872,8 @@ from routers.comissoes import router as comissoes_router  # (02/12/2026) RH › 
 app.include_router(comissoes_router)
 from routers.rh_desligamento import router as rh_desligamento_router  # (02/12/2026) RH › Desligar da empresa (situação + login + sessão)
 app.include_router(rh_desligamento_router)
+from routers.rh_epi import router as rh_epi_router  # (05/12/2026) RH › EPI e uniforme: itens, exigência por cargo, entrega e devolução
+app.include_router(rh_epi_router)
 from routers.politica_acesso import router as politica_acesso_router  # (21/11/2026) política de acesso fora da empresa
 app.include_router(politica_acesso_router)
 from routers.mural_perguntas import router as mural_perguntas_router  # (01/12/2026) Mural: pergunta com resposta Sim/Não (presença, interesse) e relatório com o total
