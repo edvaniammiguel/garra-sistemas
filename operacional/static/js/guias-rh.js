@@ -12,6 +12,8 @@
   const botao = (re, raiz) => [...(raiz || document).querySelectorAll('button')].find(b => re.test(b.textContent) && b.offsetParent);
   const abaBt = (re) => [...document.querySelectorAll('#ficha .abas button')].find(b => re.test(b.textContent));
   const irTela = async (t) => { try { fecharModal(); } catch (e) { } tela(t); await dorme(900); };
+  // (05/12/2026) Parametrizar tem menu de tópicos: o passo abre o tópico certo antes de apontar
+  const irPar = async (p) => { await irTela('par'); try { parAbrir(p); } catch (e) { } await dorme(300); };
   // abre a ficha de demonstração (a primeira da lista) na aba pedida
   const fichaDemo = async (k) => {
     try { fecharModal(); } catch (e) { }
@@ -66,10 +68,10 @@
         { titulo: 'Quem fez, quem falta, o que vence 🎓',
           texto: '<b>Bem-vinda à demonstração do controle de NRs.</b><br><br>Você vai ver onde se define quais NRs cada cargo exige, como registrar um treinamento com o certificado, e o <b>painel</b> que mostra de uma vez quem está em dia, quem falta e o que vence.<br><br>Nada é gravado durante a demonstração.',
           botao: 'Começar demonstração' },
-        { soRh: true, alvo: '#par-cursos', antes: () => irTela('par'),
+        { soRh: true, alvo: '#par-cursos', antes: () => irPar('nrs'),
           titulo: 'O catálogo de NRs e treinamentos',
           texto: 'Em <b>Parametrizar</b>. Cada NR tem a <b>reciclagem em meses</b> — é ela que calcula o vencimento. Use <b>+ Adicionar NR ou treinamento</b> também para cursos que não são NR (Direção defensiva, Operador de escavadeira): escolha o tipo "Outro treinamento".' },
-        { soRh: true, alvo: '#par-exig', antes: () => irTela('par'), posicao: 'esquerda',
+        { soRh: true, alvo: '#par-exig', antes: () => irPar('exig'),
           titulo: 'O que cada cargo exige',
           texto: 'Para cada <b>cargo</b> (vem do MAIS), marque as NRs obrigatórias. É isso que faz aparecer <b>"Falta"</b> no painel: motorista sem Direção defensiva, operador sem NR-11. Mudou aqui, vale para todos do cargo na hora.' },
         { alvo: corpo, antes: () => fichaDemo('nrs'), posicao: 'esquerda',
@@ -125,10 +127,10 @@
         { alvo: modalEl, antes: async () => { await irTela('col'); pastaAbrir(); await dorme(500); },
           titulo: 'A prévia antes de gravar',
           texto: 'O sistema lê o .zip e mostra uma <b>prévia</b>: a pessoa sugerida para cada pasta, a categoria de cada subpasta e o tamanho. O botão <b>Marcar só segurança</b> deixa só ASO, certificados e EPI. Nada é apagado do servidor e arquivo repetido não entra duas vezes. Se vierem certificados, o sistema já oferece <b>registrar as NRs</b>.' },
-        { alvo: '#par-cats', antes: () => irTela('par'),
+        { alvo: '#par-cats', antes: () => irPar('cats'),
           titulo: 'Criar e ajustar categorias',
           texto: 'Em <b>Parametrizar</b>: crie categorias (ex.: CNH), marque se é <b>sigilosa</b>, se <b>tem vencimento</b> e se quem só vê NRs também enxerga. "Nomes de pasta" diz como a subpasta se chama no servidor, para a importação cair na categoria certa.' },
-        { alvo: '#par-seg',
+        { alvo: '#par-seg', antes: () => irPar('seg'),
           titulo: 'Segurança e espaço',
           texto: 'Quanto os documentos do RH ocupam (o plano gratuito é de <b>1 GB</b>, dividido com as fotos do sistema), a exigência de <b>biometria</b> (só o Administrador desliga) e o botão para <b>cadastrar a biometria deste computador</b>.' },
         { titulo: 'Pronto! ✅',
@@ -154,7 +156,7 @@
         { alvo: corpo, antes: () => fichaDemo('fam'),
           titulo: 'Na ficha: aba Família',
           texto: 'Aqui você escolhe o <b>presente preferido</b> e anota um detalhe (marca, sabor, “não bebe”). Embaixo ficam os <b>dependentes</b>: só nome, parentesco e nascimento — o suficiente para lembrar a data e conhecer a família.' },
-        { alvo: '#par-pres', antes: () => irTela('par'), posicao: 'esquerda',
+        { alvo: '#par-pres', antes: () => irPar('pres'),
           titulo: 'As opções de presente',
           texto: 'Em <b>Parametrizar › Presentes de aniversário</b> você mantém a lista: Cerveja, Suco e o que a empresa decidir oferecer (prêmio em dinheiro, dia de folga…). Tirar uma opção não muda quem já tinha escolhido.' },
         { titulo: 'Pronto ✅',

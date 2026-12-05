@@ -44,12 +44,10 @@
     if (!_mes) _mes = mesAtual();
     _conf = null;
     corpo().innerHTML = '<div class="rcm-barra">'
-      + '<div style="width:170px"><label class="f" for="rcm-mes">Mês</label><input type="month" id="rcm-mes" value="' + _mes + '"></div>'
-      + '<button class="btn" id="rcm-fer" style="margin-left:auto">Feriados</button></div>'
+      + '<div style="width:170px"><label class="f" for="rcm-mes">Mês</label><input type="month" id="rcm-mes" value="' + _mes + '"></div></div>'
       + '<div class="painel" style="overflow:auto"><div id="rcm-lista"><div class="vazio">Carregando…</div></div></div>'
       + '<div class="hint" style="margin-top:6px">Aparece quem tem remuneração cadastrada ou registro próprio de OS no mês. Clique numa linha para conferir os dias. Esta etapa ainda não fecha o mês nem gera recibo.</div>';
     document.getElementById('rcm-mes').onchange = function () { if (this.value) { _mes = this.value; carregarLista(); } };
-    document.getElementById('rcm-fer').onclick = feriados;
     carregarLista();
   }
   function carregarLista() {
@@ -136,26 +134,29 @@
     });
   }
 
-  /* ══ Feriados ══ */
-  function feriados() {
-    var ano = parseInt(_mes.slice(0, 4), 10);
+  /* ══ Feriados — (05/12/2026) painel de RH › Parametrizar › Comissões › Feriados (antes era uma janela na aba Comissões) ══ */
+  var _ferAno = null;
+  function feriadosPainel(el) {
+    css();
+    if (!_ferAno) _ferAno = new Date().getFullYear();
+    var ano = _ferAno, anos = [ano - 1, ano, ano + 1];
     api(R + '/feriados?ano=' + ano).then(function (fs) {
-      modal('Feriados de ' + ano,
-        '<div class="hint" style="margin-bottom:8px">Os nacionais de data fixa já vêm prontos. Cadastre aqui os móveis (Sexta-feira Santa, Corpus Christi) e os da cidade. Em feriado, a diária não recebe horas sugeridas: pede o valor do dia.</div>'
-        + '<table class="rcm-tab"><tbody>' + fs.map(function (f) {
-          return '<tr><td style="white-space:nowrap">' + br(f.data) + '</td><td>' + esc(f.descricao) + '</td><td class="n">' + (f.fixo ? '<span class="rcm-nota">nacional</span>' : '<button class="btn peq del" data-ferx="' + f.data + '">Excluir</button>') + '</td></tr>';
+      el.innerHTML = '<div class="pmz-cab"><b>Feriados da comissão</b><span style="width:110px"><select id="rcm-fano" aria-label="Ano">' + anos.map(function (a) { return '<option' + (a === ano ? ' selected' : '') + '>' + a + '</option>'; }).join('') + '</select></span></div>'
+        + '<div class="hint">Os nacionais de data fixa já vêm prontos. Cadastre os móveis (Sexta-feira Santa, Corpus Christi) e os da cidade. Em feriado, a diária não recebe horas sugeridas: pede o valor do dia.</div>'
+        + '<table class="rcm-tab" style="margin-top:8px;max-width:640px"><tbody>' + fs.map(function (f) {
+          return '<tr><td style="white-space:nowrap;width:110px">' + br(f.data) + '</td><td>' + esc(f.descricao) + '</td><td class="n">' + (f.fixo ? '<span class="rcm-nota">nacional</span>' : '<button class="btn peq del" data-ferx="' + f.data + '" title="excluir">✕</button>') + '</td></tr>';
         }).join('') + '</tbody></table>'
-        + '<div class="grid g2" style="margin-top:12px"><div><label class="f" for="rcm-fd">Data</label><input type="date" id="rcm-fd" min="' + ano + '-01-01" max="' + ano + '-12-31"></div>'
-        + '<div><label class="f" for="rcm-fn">Nome do feriado</label><input id="rcm-fn" maxlength="80"></div></div>',
-        'Adicionar', function () {
-          return api(R + '/feriados', { method: 'POST', body: JSON.stringify({ data: document.getElementById('rcm-fd').value, descricao: document.getElementById('rcm-fn').value }) })
-            .then(function () { toast('Feriado adicionado'); setTimeout(feriados, 0); if (_conf) conferir(_conf.colaborador.id, true); else carregarLista(); })
-            .catch(function (e) { erro(e); return false; });
-        });
-      Array.prototype.forEach.call(document.querySelectorAll('button[data-ferx]'), function (b) {
-        b.onclick = function () { api(R + '/feriados/' + b.getAttribute('data-ferx'), { method: 'DELETE' }).then(function () { feriados(); if (_conf) conferir(_conf.colaborador.id, true); else carregarLista(); }).catch(erro); };
+        + '<div style="display:flex;gap:8px;align-items:flex-end;margin-top:12px;max-width:640px;flex-wrap:wrap"><div style="width:160px"><label class="f" for="rcm-fd">Data</label><input type="date" id="rcm-fd" min="' + ano + '-01-01" max="' + ano + '-12-31"></div>'
+        + '<div style="flex:1;min-width:180px"><label class="f" for="rcm-fn">Nome do feriado</label><input id="rcm-fn" maxlength="80"></div><button class="btn pri" id="rcm-fadd">Adicionar</button></div>';
+      document.getElementById('rcm-fano').onchange = function () { _ferAno = parseInt(this.value, 10); feriadosPainel(el); };
+      document.getElementById('rcm-fadd').onclick = function () {
+        api(R + '/feriados', { method: 'POST', body: JSON.stringify({ data: document.getElementById('rcm-fd').value, descricao: document.getElementById('rcm-fn').value }) })
+          .then(function () { toast('Feriado adicionado'); feriadosPainel(el); }).catch(erro);
+      };
+      Array.prototype.forEach.call(el.querySelectorAll('button[data-ferx]'), function (b) {
+        b.onclick = function () { if (!confirm('Excluir este feriado?')) return; api(R + '/feriados/' + b.getAttribute('data-ferx'), { method: 'DELETE' }).then(function () { feriadosPainel(el); }).catch(erro); };
       });
-    }).catch(erro);
+    }).catch(function (e) { el.innerHTML = '<div class="vazio">' + esc(e.message || e) + '</div>'; });
   }
 
   /* ══ Aba Remuneração (ficha do colaborador) ══ */
@@ -187,5 +188,5 @@
     }).catch(function (e) { el.innerHTML = '<div class="erro">' + esc(e.message) + '</div>'; });
   }
 
-  window.RhComissoes = { abrir: abrir, abaRemuneracao: abaRemuneracao };
+  window.RhComissoes = { abrir: abrir, abaRemuneracao: abaRemuneracao, feriadosPainel: feriadosPainel };
 })();

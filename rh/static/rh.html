@@ -55,6 +55,39 @@ table.t td{padding:6px;border-bottom:1px solid #EEF2F7;vertical-align:middle}
 .faixa{background:#F1F5FA;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-weight:700;color:var(--blue);margin:14px 0 8px;font-size:12px}
 .muted{color:var(--muted)}.hint{font-size:11px;color:var(--muted);margin-top:3px}
 .erro{color:var(--bad);font-size:11px;margin-top:3px}
+/* (05/12/2026) Parametrizar: menu de tópicos (prefixo pmz-) */
+.pmz{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;align-items:start}
+.pmz-menu{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 8px;position:sticky;top:8px}
+.pmz-menu input{margin-bottom:8px}
+.pmz-g{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:none;padding:8px;border-radius:6px;font-size:13px;font-weight:700;color:var(--blue);cursor:pointer;text-align:left}
+.pmz-g:hover{background:#F3F6FA}
+.pmz-seta{font-size:11px;color:var(--muted);transition:transform .2s}
+.pmz-gr.ab .pmz-seta{transform:rotate(180deg)}
+.pmz-sub{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s ease}
+.pmz-gr.ab .pmz-sub{grid-template-rows:1fr}
+.pmz-sub > div{overflow:hidden;min-height:0}
+.pmz-sub a{display:block;padding:7px 8px 7px 20px;border-radius:6px;font-size:13px;color:var(--text);text-decoration:none;border-left:2px solid transparent}
+.pmz-sub a:hover{background:#F3F6FA}
+.pmz-sub a.on{background:#F3F6FA;border-left-color:var(--orange);font-weight:600;border-radius:0 6px 6px 0}
+.pmz-nada{font-size:12px;padding:8px}
+.pmz-corpo{padding:14px;min-height:320px;min-width:0}
+.pmz-sec{display:none}.pmz-sec.on{display:block}
+.pmz-cab{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.pmz-cab b{color:var(--blue);font-size:14px}
+.pmz-inat{display:flex;gap:5px;align-items:center;font-size:12px;color:var(--muted);cursor:pointer}
+.pmz-inat input{width:auto}
+.pmz-rol{overflow:auto;max-height:calc(100vh - 230px)}
+table.pmz-grade{border-collapse:separate;border-spacing:0;width:100%}
+table.pmz-grade th{position:sticky;top:0;background:#F8FAFD;font-size:10px;font-weight:700;color:var(--muted);padding:6px 4px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap;z-index:1}
+table.pmz-grade th:first-child,table.pmz-grade td:first-child{position:sticky;left:0;background:#fff;text-align:left;z-index:2;white-space:nowrap;padding-right:12px}
+table.pmz-grade th:first-child{background:#F8FAFD;z-index:3}
+table.pmz-grade td{border-bottom:1px solid #EEF2F7;border-left:1px solid #F1F4F8;padding:0;text-align:center}
+table.pmz-grade td:first-child{padding:7px 12px 7px 6px;font-weight:600;border-left:0}
+table.pmz-grade td small{font-weight:400;color:var(--muted);margin-left:6px}
+table.pmz-grade tbody tr:hover td{background:#F8FAFD}
+.pmz-x{width:100%;min-width:44px;height:32px;border:0;background:none;cursor:pointer;font-size:15px;font-weight:700;color:var(--blue)}
+.pmz-x:hover{background:#EEF2F7}
+.pmz-x:focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1.5px solid var(--line);border-radius:99px;padding:4px 11px;font-size:12px;font-weight:600;background:#fff;color:var(--muted);cursor:pointer}
 .chip.sel{border-color:var(--orange);color:#9A3412;background:#FFF7ED}
@@ -80,6 +113,9 @@ table.t td{padding:6px;border-bottom:1px solid #EEF2F7;vertical-align:middle}
 .doc-grid{display:grid;grid-template-columns:210px minmax(0,1fr);gap:12px}
 .doc-grid #doc-cats{border-right:1px solid var(--line);padding-right:10px}
 @media (max-width:820px){
+  .pmz{grid-template-columns:minmax(0,1fr)}
+  .pmz-menu{position:static}
+  table.pmz-grade th:first-child,table.pmz-grade td:first-child{white-space:normal;max-width:140px;font-size:12px}
   .so-mob{display:inline-block}
   .topo{padding:8px 8px 0;overflow-x:auto;white-space:nowrap}
   .tela{padding:10px 8px 20px}
@@ -198,34 +234,52 @@ table.t td{padding:6px;border-bottom:1px solid #EEF2F7;vertical-align:middle}
 <section class="tela" id="t-com"><div id="com-corpo"></div></section>
 
 <section class="tela" id="t-par">
-  <div class="grid" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:start">
-    <div class="painel" style="padding:12px">
-      <div style="display:flex;justify-content:space-between;align-items:center"><b style="color:var(--blue)">NRs e treinamentos</b><button class="btn pri peq" onclick="cursoEditar()">+ Adicionar NR ou treinamento</button></div>
-      <div class="hint">Cadastre aqui as NRs e também outros treinamentos (Direção defensiva, Operador de escavadeira…): use o tipo “Outro treinamento”. Reciclagem em meses = prazo de validade; vazio = não vence. Depois marque, ao lado, em quais cargos ele é exigido.</div>
-      <div id="par-cursos" style="margin-top:8px"></div>
-    </div>
-    <div class="grid">
-      <div class="painel" style="padding:12px">
-        <b style="color:var(--blue)">NRs exigidas por cargo</b>
-        <div class="hint">É isso que faz o sistema mostrar quem ainda <b>falta</b> fazer. Os cargos são os do MAIS (chegam pela importação).</div>
+  <!-- (05/12/2026) Parametrizar com menu de tópicos: um assunto por vez, em largura total. Os ids par-* dos conteúdos não mudaram. -->
+  <div class="pmz">
+    <nav class="pmz-menu" id="pmz-menu" aria-label="Tópicos da parametrização">
+      <input id="pmz-busca" placeholder="Buscar parâmetro" oninput="parBuscar(this.value)" aria-label="Buscar parâmetro">
+      <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">Treinamentos<span class="pmz-seta" aria-hidden="true">▾</span></button>
+        <div class="pmz-sub"><a href="#" data-p="nrs" data-b="nr norma treinamento curso reciclagem carga">NRs e treinamentos</a><a href="#" data-p="exig" data-b="cargo exigida exigencia falta">Exigidas por cargo</a><a href="#" data-p="ead" data-b="plataforma ead site curso">Plataformas EAD</a></div></div>
+      <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">Documentos<span class="pmz-seta" aria-hidden="true">▾</span></button>
+        <div class="pmz-sub"><a href="#" data-p="cats" data-b="categoria pasta sigilosa vencimento documento">Categorias</a></div></div>
+      <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">Colaboradores<span class="pmz-seta" aria-hidden="true">▾</span></button>
+        <div class="pmz-sub"><a href="#" data-p="pres" data-b="presente aniversario">Presentes de aniversário</a></div></div>
+      <div class="pmz-gr" data-so="fech"><button type="button" class="pmz-g" onclick="parGrupo(this)">Comissões<span class="pmz-seta" aria-hidden="true">▾</span></button>
+        <div class="pmz-sub"><a href="#" data-p="fer" data-b="feriado comissao valor do dia">Feriados</a></div></div>
+      <div class="pmz-gr" data-so="rh"><button type="button" class="pmz-g" onclick="parGrupo(this)">Segurança<span class="pmz-seta" aria-hidden="true">▾</span></button>
+        <div class="pmz-sub"><a href="#" data-p="seg" data-b="biometria armazenamento espaco digital">Biometria e armazenamento</a></div></div>
+      <div class="pmz-nada muted" id="pmz-nada" style="display:none">Nenhum parâmetro com esse nome.</div>
+    </nav>
+    <div class="painel pmz-corpo">
+      <div class="pmz-sec" data-p="nrs">
+        <div class="pmz-cab"><b>NRs e treinamentos</b><span style="display:flex;gap:12px;align-items:center"><label class="pmz-inat"><input type="checkbox" id="par-inat" onchange="parCursos()"> mostrar inativas</label><button class="btn pri peq" onclick="cursoEditar()">+ Adicionar NR ou treinamento</button></span></div>
+        <div class="hint">Reciclagem em meses é o prazo de validade; vazio = não vence. Outros treinamentos (Direção defensiva…) entram com o tipo “Outro”.</div>
+        <div id="par-cursos" style="margin-top:8px"></div>
+      </div>
+      <div class="pmz-sec" data-p="exig">
+        <div class="pmz-cab"><b>NRs exigidas por cargo</b></div>
+        <div class="hint">Clique no cruzamento para marcar ou desmarcar. É isso que faz o sistema mostrar quem ainda <b>falta</b> fazer. Os cargos são os do MAIS.</div>
         <div id="par-exig" style="margin-top:8px"></div>
       </div>
-      <div class="painel" style="padding:12px">
-        <div style="display:flex;justify-content:space-between;align-items:center"><b style="color:var(--blue)">Plataformas EAD</b><button class="btn peq" onclick="platEditar()">+ Nova</button></div>
+      <div class="pmz-sec" data-p="ead">
+        <div class="pmz-cab"><b>Plataformas EAD</b><button class="btn peq" onclick="platEditar()">+ Nova</button></div>
         <div id="par-plat" style="margin-top:8px"></div>
       </div>
-      <div class="painel" style="padding:12px">
-        <div style="display:flex;justify-content:space-between;align-items:center"><b style="color:var(--blue)">Categorias de documentos</b><button class="btn peq" onclick="catEditar()">+ Nova</button></div>
-        <div class="hint">São as “pastas” da aba Documentos. 🔒 Sigilosa = só RH completo, pede biometria e registra quem abriu. “Nomes de pasta” = como a subpasta se chama no servidor (para a importação em lote).</div>
+      <div class="pmz-sec" data-p="cats">
+        <div class="pmz-cab"><b>Categorias de documentos</b><button class="btn peq" onclick="catEditar()">+ Nova</button></div>
+        <div class="hint">São as “pastas” da aba Documentos. 🔒 Sigilosa = só RH completo, pede biometria e registra quem abriu. “Nomes de pasta” = como a subpasta se chama no servidor (importação em lote).</div>
         <div id="par-cats" style="margin-top:8px"></div>
       </div>
-      <div class="painel" style="padding:12px">
-        <b style="color:var(--blue)">Presentes de aniversário</b>
+      <div class="pmz-sec" data-p="pres">
+        <div class="pmz-cab"><b>Presentes de aniversário</b></div>
         <div class="hint">Opções que aparecem em “Presente preferido”, na ficha do colaborador (aba Família).</div>
         <div id="par-pres" style="margin-top:8px"></div>
       </div>
-      <div class="painel" style="padding:12px">
-        <b style="color:var(--blue)">Segurança e armazenamento</b>
+      <div class="pmz-sec" data-p="fer">
+        <div id="par-fer"></div>
+      </div>
+      <div class="pmz-sec" data-p="seg">
+        <div class="pmz-cab"><b>Biometria e armazenamento</b></div>
         <div id="par-seg" style="margin-top:8px"></div>
       </div>
     </div>
@@ -277,7 +331,7 @@ async function iniciar(){
   if (EU.pode_rh) { document.getElementById('bt-aniv').style.display = ''; document.getElementById('bt-fer').style.display = ''; document.getElementById('bt-par').style.display = ''; document.getElementById('acoes-lista').style.display = 'flex'; }
   // (02/12/2026) Comissões e aba Remuneração: só para quem tem a permissão por pessoa "RH — Fechamento mensal"
   try { EU.pode_fech = !!(await api('/rh/api/comissoes/eu')).pode; } catch(e){ EU.pode_fech = false; }
-  if (EU.pode_fech) document.getElementById('bt-com').style.display = '';
+  if (EU.pode_fech) { document.getElementById('bt-com').style.display = ''; document.getElementById('bt-par').style.display = ''; }   // (05/12/2026) feriados ficam em Parametrizar
   await carregarOpcoes();
   await carregarLista();
 }
@@ -529,8 +583,8 @@ async function depExcluir(did){
 /* Parametrizar › Presentes de aniversário */
 async function carregarParPres(){
   try { _presentes = (await api('/rh/api/presentes')).opcoes; } catch(e){ return; }
-  document.getElementById('par-pres').innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:6px">' + _presentes.map((o, i) => '<span class="chip sel" style="cursor:default">' + esc(o) + ' <a href="#" onclick="presTirar(' + i + ');return false" title="remover" style="margin-left:4px;color:inherit;text-decoration:none">✕</a></span>').join('') + '</div>'
-    + '<div style="display:flex;gap:6px;margin-top:8px"><input id="pres-novo" placeholder="nova opção — ex.: Prêmio em dinheiro, Dia de folga" style="flex:1" onkeydown="if(event.key===\'Enter\')presAdd()"><button class="btn peq" onclick="presAdd()">+ Adicionar</button></div>';
+  document.getElementById('par-pres').innerHTML = '<table class="t" style="max-width:520px"><tbody>' + _presentes.map((o, i) => '<tr><td>' + esc(o) + '</td><td style="text-align:right"><button class="btn peq del" onclick="presTirar(' + i + ')" title="remover">✕</button></td></tr>').join('') + '</tbody></table>'
+    + '<div style="display:flex;gap:6px;margin-top:8px"><input id="pres-novo" placeholder="nova opção — ex.: Prêmio em dinheiro, Dia de folga" style="flex:1;max-width:400px" onkeydown="if(event.key===\'Enter\')presAdd()"><button class="btn peq" onclick="presAdd()">+ Adicionar</button></div>';
 }
 async function presGravar(lst){
   try { await api('/rh/api/presentes', { method: 'PUT', body: JSON.stringify({ opcoes: lst }) }); } catch(e){ toast('❌ ' + e.message); return; }
@@ -1242,14 +1296,73 @@ async function painelExcel(){
 
 /* ══ PARAMETRIZAR ══ */
 let _exig = {};
+/* (05/12/2026) Parametrizar com menu de tópicos. Um assunto aberto por vez; o último aberto fica lembrado neste navegador. */
+let _parTopico = null;
+function parPode(a){ const so = a.closest('.pmz-gr').dataset.so; return so === 'fech' ? !!EU.pode_fech : !!EU.pode_rh; }
+function parMontarMenu(){
+  const menu = document.getElementById('pmz-menu');
+  if (!menu.dataset.ok) {
+    menu.dataset.ok = '1';
+    menu.querySelectorAll('.pmz-sub').forEach(sub => { const d = document.createElement('div'); while (sub.firstChild) d.appendChild(sub.firstChild); sub.appendChild(d); });   // invólucro da animação
+    menu.querySelectorAll('.pmz-sub a').forEach(a => a.onclick = ev => { ev.preventDefault(); parAbrir(a.dataset.p, true); });
+  }
+  menu.querySelectorAll('.pmz-gr').forEach(g => g.style.display = (g.dataset.so === 'fech' ? EU.pode_fech : EU.pode_rh) ? '' : 'none');
+}
+function parGrupo(bt){
+  const g = bt.parentNode, abrir = !g.classList.contains('ab');
+  document.querySelectorAll('#pmz-menu .pmz-gr').forEach(x => x.classList.remove('ab'));
+  if (abrir) g.classList.add('ab');
+}
+function parAbrir(p, viaClique){
+  let a = document.querySelector('#pmz-menu .pmz-sub a[data-p="' + p + '"]');
+  if (!a || !parPode(a)) a = [...document.querySelectorAll('#pmz-menu .pmz-sub a')].find(parPode);
+  if (!a) return;
+  p = a.dataset.p; _parTopico = p;
+  try { localStorage.setItem('rh_par_topico', p); } catch(e){}
+  document.querySelectorAll('#pmz-menu .pmz-sub a').forEach(x => x.classList.toggle('on', x === a));
+  if (!document.getElementById('pmz-busca').value) document.querySelectorAll('#pmz-menu .pmz-gr').forEach(g => g.classList.toggle('ab', g === a.closest('.pmz-gr')));
+  document.querySelectorAll('#t-par .pmz-sec').forEach(x => x.classList.toggle('on', x.dataset.p === p));
+  if (viaClique && window.matchMedia('(max-width:820px)').matches) document.querySelector('#t-par .pmz-corpo').scrollIntoView({ behavior: 'smooth', block: 'start' });   // no celular o conteúdo fica abaixo do menu
+  if (p === 'fer') RhComissoes.feriadosPainel(document.getElementById('par-fer'));
+}
+function parBuscar(v){
+  const t = v.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  let n = 0;
+  document.querySelectorAll('#pmz-menu .pmz-gr').forEach(g => {
+    if (g.style.display === 'none' && !t) return;
+    let algum = false;
+    g.querySelectorAll('.pmz-sub a').forEach(a => {
+      const txt = (a.textContent + ' ' + (a.dataset.b || '') + ' ' + g.querySelector('.pmz-g').textContent).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const ok = parPode(a) && (!t || txt.includes(t)); a.style.display = ok ? '' : 'none'; if (ok) { algum = true; n++; }
+    });
+    g.style.display = algum ? '' : 'none';
+    if (t) g.classList.toggle('ab', algum); else g.classList.toggle('ab', !!g.querySelector('a.on'));
+  });
+  document.getElementById('pmz-nada').style.display = n ? 'none' : '';
+}
+function parCursos(){
+  const inat = document.getElementById('par-inat').checked, lst = OP.cursos.filter(k => k.ativo || inat), nIn = OP.cursos.filter(k => !k.ativo).length;
+  document.getElementById('par-inat').parentNode.style.display = nIn ? '' : 'none';
+  document.getElementById('par-cursos').innerHTML = '<table class="t"><thead><tr><th>Código</th><th>Nome</th><th>Tipo</th><th>Reciclagem</th><th>Carga</th><th></th></tr></thead><tbody>'
+    + lst.map(k => '<tr><td><b>' + esc(k.codigo) + '</b></td><td>' + esc(k.nome) + (k.ativo ? '' : ' <span class="muted">· inativa</span>') + '</td><td>' + (k.tipo === 'NR' ? 'NR' : 'Outro') + '</td><td>' + (k.validade_meses ? k.validade_meses + ' meses' : '<span class="muted">não vence</span>') + '</td><td>' + (k.carga_horaria ? k.carga_horaria + ' h' : '') + '</td><td style="text-align:right;white-space:nowrap"><button class="btn peq" onclick="cursoEditar(\'' + k.id + '\')">editar</button> <button class="btn peq del" onclick="cursoExcluir(\'' + k.id + '\')" title="excluir do catálogo">✕</button></td></tr>').join('')
+    + '</tbody></table>';
+}
+function parExig(){
+  const ks = OP.cursos.filter(k => k.ativo), cs = (OP.cargos || []).filter(c => c.ativo);
+  if (!cs.length) { document.getElementById('par-exig').innerHTML = '<div class="muted">Nenhum cargo ainda. Os cargos chegam com a importação do MAIS (Colaboradores › Importar do MAIS).</div>'; return; }
+  document.getElementById('par-exig').innerHTML = '<div class="pmz-rol"><table class="pmz-grade"><thead><tr><th>Cargo</th>' + ks.map(k => '<th title="' + esc(k.nome) + '">' + esc(k.codigo) + '</th>').join('') + '</tr></thead><tbody>'
+    + cs.map(f => { const tem = _exig[f.codigo] || []; return '<tr><td>' + esc(f.nome) + '<small id="pmz-n-' + esc(f.codigo) + '">' + tem.filter(id => ks.some(k => k.id === id)).length + '</small></td>'
+      + ks.map(k => { const on = tem.includes(k.id); return '<td><button type="button" class="pmz-x" aria-pressed="' + on + '" title="' + esc(f.nome + ' — ' + k.codigo + ' ' + k.nome) + '" onclick="exigToggle(\'' + esc(f.codigo) + '\',\'' + k.id + '\',this)">' + (on ? '✓' : '') + '</button></td>'; }).join('') + '</tr>'; }).join('')
+    + '</tbody></table></div>';
+}
 async function carregarPar(){
+  parMontarMenu();
+  let p = _parTopico; if (!p) { try { p = localStorage.getItem('rh_par_topico'); } catch(e){} }
+  parAbrir(p || 'nrs');
+  if (!EU.pode_rh) return;        // quem só tem o Fechamento mensal vê apenas Comissões › Feriados
   await carregarOpcoes();
   try { _exig = await api('/rh/api/exigencias'); } catch(e){ toast('❌ ' + e.message); return; }
-  document.getElementById('par-cursos').innerHTML = '<table class="t"><thead><tr><th>Código</th><th>Nome</th><th>Reciclagem</th><th>Carga</th><th></th></tr></thead><tbody>'
-    + OP.cursos.map(k => '<tr' + (k.ativo ? '' : ' style="opacity:.5"') + '><td><b>' + esc(k.codigo) + '</b></td><td>' + esc(k.nome) + (k.tipo === 'NR' ? '' : ' <span class="pill p-cinza">outro</span>') + '</td><td>' + (k.validade_meses ? k.validade_meses + ' meses' : '<span class="muted">não vence</span>') + '</td><td>' + (k.carga_horaria ? k.carga_horaria + ' h' : '') + '</td><td style="text-align:right;white-space:nowrap"><button class="btn peq" onclick="cursoEditar(\'' + k.id + '\')">editar</button> <button class="btn peq del" onclick="cursoExcluir(\'' + k.id + '\')" title="excluir do catálogo">✕</button></td></tr>').join('') + '</tbody></table>';
-  const cursosAtivos = OP.cursos.filter(k => k.ativo);
-  document.getElementById('par-exig').innerHTML = (OP.cargos || []).filter(c => c.ativo).map(f => '<div style="padding:6px 0;border-bottom:1px solid #EEF2F7"><div style="font-weight:600;margin-bottom:4px">' + esc(f.nome) + '</div><div class="chips">'
-    + cursosAtivos.map(k => '<span class="chip' + ((_exig[f.codigo] || []).includes(k.id) ? ' sel' : '') + '" onclick="exigToggle(\'' + esc(f.codigo) + '\',\'' + k.id + '\',this)" title="' + esc(k.nome) + '">' + esc(k.codigo) + '</span>').join('') + '</div></div>').join('') || '<div class="muted">Nenhum cargo ainda. Os cargos chegam com a importação do MAIS (Colaboradores › Importar do MAIS).</div>';
+  parCursos(); parExig();
   document.getElementById('par-plat').innerHTML = '<table class="t"><tbody>' + OP.plataformas.map(p => '<tr' + (p.ativo ? '' : ' style="opacity:.5"') + '><td><b>' + esc(p.nome) + '</b>' + (p.site ? ' <a href="' + esc(p.site) + '" target="_blank" rel="noopener" style="font-size:11px">site</a>' : '') + '</td><td style="text-align:right"><button class="btn peq" onclick="platEditar(\'' + p.id + '\')">editar</button></td></tr>').join('') + '</tbody></table>';
   carregarParDocs(); carregarParPres();
 }
@@ -1295,7 +1408,8 @@ async function catExcluir(cod){ const c = (_docCats || []).find(x => x.codigo ==
 async function exigToggle(fc, kid, el){
   const cur = new Set(_exig[fc] || []); if (cur.has(kid)) cur.delete(kid); else cur.add(kid);
   try { await api('/rh/api/exigencias/' + encodeURIComponent(fc), { method: 'PUT', body: JSON.stringify({ cursos: [...cur] }) }); } catch(e){ toast('❌ ' + e.message); return; }
-  _exig[fc] = [...cur]; el.classList.toggle('sel', cur.has(kid));
+  _exig[fc] = [...cur]; el.textContent = cur.has(kid) ? '✓' : ''; el.setAttribute('aria-pressed', cur.has(kid));
+  const n = document.getElementById('pmz-n-' + fc); if (n) n.textContent = OP.cursos.filter(k => k.ativo && cur.has(k.id)).length;
 }
 function cursoEditar(id){
   const k = OP.cursos.find(x => x.id === id) || { codigo: '', nome: '', tipo: 'NR', validade_meses: '', carga_horaria: '', ativo: true };
@@ -1346,9 +1460,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharModal(
 iniciar();
 </script>
 <!-- (15/11/2026) tour guiado "▶ Como fazer" — motor + roteiros desta tela -->
-<script src="/operacional/static/js/rh-comissoes.js?v=20261202"></script>
+<script src="/operacional/static/js/rh-comissoes.js?v=20261205"></script>
 <script src="/operacional/static/js/rh-desligamento.js?v=20261202"></script>
 <script src="/operacional/static/js/guia.js"></script>
-<script src="/operacional/static/js/guias-rh.js"></script>
+<script src="/operacional/static/js/guias-rh.js?v=20261205"></script>
 </body>
 </html>

@@ -88,3 +88,21 @@ def so_rh():
     status(chamar("op1", "POST", "/rh/api/ferias/lancamentos",
                   {"colaborador_id": EST["col"], "aquisitivo_inicio": EST["aq"], "tipo": "abono", "dias": 5}), 403, "operador lançando férias")
     _limpar()
+
+
+# (05/12/2026) Parametrizar com menu de tópicos: cada tópico do menu tem a sua seção, e os feriados moram só ali
+@teste("RH", "Parametrizar: todo tópico do menu tem a sua seção, os guias abrem o tópico certo e os feriados saíram da aba Comissões")
+def parametrizar_menu_de_topicos():
+    import os, re
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ler = lambda *p: open(os.path.join(raiz, *p), encoding="utf-8").read()
+    h, c, g = ler("rh", "static", "rh.html"), ler("operacional", "static", "js", "rh-comissoes.js"), ler("operacional", "static", "js", "guias-rh.js")
+    menu = re.findall(r'<a href="#" data-p="(\w+)"', h)
+    secs = re.findall(r'<div class="pmz-sec" data-p="(\w+)"', h)
+    igual(sorted(menu), sorted(secs), "tópicos do menu = seções da tela")
+    igual(len(menu) == len(set(menu)) and len(menu) >= 7, True, "sem tópico repetido")
+    for alvo in ("par-cursos", "par-exig", "par-plat", "par-cats", "par-pres", "par-fer", "par-seg"):
+        igual(h.count('id="' + alvo + '"'), 1, "conteúdo " + alvo + " existe uma vez")
+    igual("rcm-fer\"" in c or "id=\"rcm-fer\"" in c, False, "aba Comissões não tem mais o botão Feriados")
+    igual("feriadosPainel: feriadosPainel" in c, True, "o painel de feriados é oferecido à tela Parametrizar")
+    igual(re.findall(r"alvo: '#par-\w+', antes: \(\) => irTela\('par'\)", g), [], "nenhum guia aponta para um tópico sem abri-lo antes")
