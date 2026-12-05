@@ -48,6 +48,23 @@ def limites_de_ferias():
     igual(int(p["saldo"]), 15, "saldo depois de programar 15 dias")
 
 
+# (04/12/2026) Quem começou as férias sumia da tela (o período virava "gozada"). Agora o painel diz quem está fora hoje.
+@teste("RH", "férias que já começaram marcam a pessoa como em férias agora, com a data de retorno")
+def em_ferias_agora():
+    antes = status(chamar("admin", "GET", "/rh/api/ferias"), 200, "painel")
+    igual(_meu()["periodos"][0]["em_ferias"], False, "só com férias futuras, ainda não está em férias")
+    ini = HOJE - dt.timedelta(days=2)
+    status(chamar("admin", "POST", "/rh/api/ferias/lancamentos", {"colaborador_id": EST["col"], "aquisitivo_inicio": EST["aq"], "inicio": ini.isoformat(), "dias": 5}), 200, "férias que começaram anteontem")
+    p = _meu()["periodos"][0]
+    igual(p["em_ferias"], True, "em férias agora")
+    igual(p["ferias_ate"], (ini + dt.timedelta(days=4)).isoformat(), "último dia de férias"); igual(p["retorno"], (ini + dt.timedelta(days=5)).isoformat(), "dia do retorno")
+    depois = status(chamar("admin", "GET", "/rh/api/ferias"), 200, "painel")
+    igual(depois["resumo"]["em_ferias"], antes["resumo"]["em_ferias"] + 1, "quadro Em férias agora")
+    # férias que já terminaram não contam
+    sql("update rh.ferias_lanc set inicio=$2 where colaborador_id=$1::uuid and inicio=$3", EST["col"], HOJE - dt.timedelta(days=40), ini)
+    igual(_meu()["periodos"][0]["em_ferias"], False, "férias encerradas não contam como em férias")
+
+
 @teste("RH", "NR concluída ganha o vencimento pelo prazo do catálogo, e o prazo novo recalcula")
 def vencimento_de_nr():
     cod = "BATNR" + TAG

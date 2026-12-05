@@ -185,6 +185,8 @@ table.t td{padding:6px;border-bottom:1px solid #EEF2F7;vertical-align:middle}
   <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
     <label style="display:flex;gap:5px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="fe-form" style="width:auto" onchange="desenharFerias()"> mostrar período em formação</label>
     <label style="display:flex;gap:5px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="fe-ok" style="width:auto" onchange="desenharFerias()"> mostrar quem está em dia</label>
+    <!-- (04/12/2026) filtro "Em férias": só quem está de férias hoje, com a data de retorno -->
+    <label style="display:flex;gap:5px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="fe-emf" style="width:auto" onchange="desenharFerias()"> só quem está em férias</label>
     <span class="hint" style="margin:0 0 0 auto">“Iniciar até” = último dia para começar as férias sem pagar em dobro.</span>
   </div>
   <div class="kpis" id="fe-kpis"></div>
@@ -336,13 +338,14 @@ async function carregarFerias(){
   desenharFerias();
 }
 function desenharFerias(){
-  const r = _fer.resumo, form = document.getElementById('fe-form').checked, ok = document.getElementById('fe-ok').checked;
+  const r = _fer.resumo, emf = document.getElementById('fe-emf').checked;   // (04/12/2026) filtro "Em férias" vale sozinho: ignora os outros dois
+  const form = !emf && document.getElementById('fe-form').checked, ok = !emf && document.getElementById('fe-ok').checked;
   document.getElementById('fe-kpis').innerHTML = [['Vencidas (em dobro)', r.dobro, '#991B1B'], ['Iniciar em até 60 dias', r.urgente, 'var(--bad)'], ['Iniciar em até 120 dias', r.atencao, 'var(--warn)'],
-      ['No prazo', r.prazo, 'var(--ok)'], ['Programadas', r.programada, 'var(--info)'], ['Sem data de admissão', _fer.sem_admissao.length, '#475569']]
+      ['No prazo', r.prazo, 'var(--ok)'], ['Programadas', r.programada, 'var(--info)'], ['Em férias agora', r.em_ferias || 0, 'var(--info)'], ['Sem data de admissão', _fer.sem_admissao.length, '#475569']]
     .map(([l, v, c]) => '<div class="kpi" style="cursor:default"><div class="v" style="color:' + c + '">' + v + '</div><div class="l">' + l + '</div></div>').join('');
   let h = '<table class="t"><thead><tr><th>Colaborador</th><th>Período aquisitivo</th><th style="text-align:center">Direito</th><th style="text-align:center">Saldo</th><th>Gozar até</th><th>Iniciar até</th><th>Programação</th><th>ASO vence</th><th></th></tr></thead><tbody>', n = 0;
   _fer.itens.forEach((c, i) => {
-    const pend = c.periodos.filter(p => ok || p.status !== 'gozada');
+    const pend = c.periodos.filter(p => emf ? p.em_ferias : (ok || p.status !== 'gozada'));
     pend.forEach((p, j) => {
       n++;
       const st = FER_ST[p.status], lanc = p.lanc.filter(x => x.tipo === 'ferias').map(x => br(x.inicio).slice(0, 5) + ' a ' + br(x.fim) + ' (' + ferDias(x.dias) + 'd)' + (x.futuro ? '' : ' ✓')).join('<br>')
@@ -355,7 +358,7 @@ function desenharFerias(){
         + '<td style="white-space:nowrap">' + br(p.conc_fim) + '</td>'
         + '<td style="white-space:nowrap">' + (p.limite ? '<b>' + br(p.limite) + '</b> ' : '') + '<span class="pill" style="font-size:11px;padding:3px 9px;' + st[1] + '">' + (p.limite && p.status !== 'dobro' ? faltam : st[0]) + '</span>'
             + (p.status === 'dobro' ? ' <span class="muted" style="font-size:11px">' + faltam + '</span>' : '') + (p.fora_do_prazo ? '<div style="font-size:11px;color:var(--bad)">há dias programados fora do prazo</div>' : '') + '</td>'
-        + '<td style="font-size:12px">' + (lanc || '<span class="muted">—</span>') + '</td>'
+        + '<td style="font-size:12px">' + (lanc || '<span class="muted">—</span>') + (p.em_ferias ? '<div style="font-weight:700;color:var(--info)">em férias · volta ' + br(p.retorno) + '</div>' : '') + '</td>'
         + '<td style="white-space:nowrap;font-size:12px">' + (j ? '' : (c.aso_vencimento ? br(c.aso_vencimento) : '<span class="muted">—</span>')) + '</td>'
         + '<td style="text-align:right;white-space:nowrap"><button class="btn peq" onclick="feriasJanela(' + i + ',\'' + p.aq_ini + '\')">' + (p.status === 'gozada' ? 'ver' : 'programar') + '</button></td></tr>';
     });
@@ -364,7 +367,7 @@ function desenharFerias(){
         + '<td style="white-space:nowrap">' + br(f.aq_ini) + ' a ' + br(f.aq_fim) + '</td><td style="text-align:center">' + ferDias(f.dias) + '</td><td colspan="6"><span class="pill p-cinza">em formação</span> ' + f.avos + '/12 · completa em ' + br(f.aq_fim) + '</td></tr>'; }
   });
   h += '</tbody></table>';
-  document.getElementById('fe-corpo').innerHTML = n ? h : '<div class="vazio">Ninguém com férias pendentes. Marque “mostrar período em formação” para ver quem está adquirindo.</div>';
+  document.getElementById('fe-corpo').innerHTML = n ? h : emf ? '<div class="vazio">Ninguém em férias hoje.</div>' : '<div class="vazio">Ninguém com férias pendentes. Marque “mostrar período em formação” para ver quem está adquirindo.</div>';
   document.getElementById('fe-rodape').innerHTML = (_fer.sem_admissao.length ? '<b style="color:var(--bad)">Sem data de admissão na ficha (não entram na conta):</b> '
       + _fer.sem_admissao.map(x => '<a href="#" onclick="tela(\'col\');abrir(\'' + x.id + '\',\'dados\');return false">' + esc(x.nome) + '</a>').join(', ') + '.<br>' : '')
     + 'Os períodos saem da data de admissão. Direito padrão de 30 dias — se a contabilidade reduziu por faltas, ajuste em “programar”. Controle iniciado em ' + br(_fer.controle_desde)

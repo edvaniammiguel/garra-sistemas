@@ -2371,7 +2371,12 @@ def _ferias_montar(p, aj, lancs, hoje):
         d = (limite - hoje).days
         st = "dobro" if d < 0 else ("urgente" if d <= 60 else ("atencao" if d <= 120 else "prazo"))
     fora = [x for x in ls if x["tipo"] != "abono" and x["inicio"] and x["inicio"] + _dtm.timedelta(days=float(x["dias"]) - 1) > p["conc_fim"]]
-    return {"tipo": "adquirido", "aq_ini": p["aq_ini"].isoformat(), "aq_fim": p["aq_fim"].isoformat(),
+    # (04/12/2026) "em férias agora": o lançamento já começou e ainda não terminou. Antes a pessoa sumia da tela no dia
+    # em que as férias começavam (o período virava "gozada"), sem como ver quem está fora neste momento.
+    agora = [x for x in ls if x["tipo"] != "abono" and x["inicio"] and x["inicio"] <= hoje <= x["inicio"] + _dtm.timedelta(days=float(x["dias"]) - 1)]
+    fim_agora = max((x["inicio"] + _dtm.timedelta(days=float(x["dias"]) - 1) for x in agora), default=None)
+    return {"tipo": "adquirido", "em_ferias": bool(agora), "ferias_ate": fim_agora.isoformat() if fim_agora else None,
+            "retorno": (fim_agora + _dtm.timedelta(days=1)).isoformat() if fim_agora else None, "aq_ini": p["aq_ini"].isoformat(), "aq_fim": p["aq_fim"].isoformat(),
             "conc_ini": p["conc_ini"].isoformat(), "conc_fim": p["conc_fim"].isoformat(),
             "direito": direito, "gozados": goz, "programados": prog, "saldo": saldo,
             "limite": limite.isoformat() if limite else None, "dias_ate": (limite - hoje).days if limite else None,
@@ -2419,7 +2424,8 @@ async def ferias_lista(payload=Depends(verificar_rh)):
     cont = lambda s: sum(1 for i in itens for p in i["periodos"] if p["status"] == s)
     return {"hoje": hoje.isoformat(), "controle_desde": desde.isoformat(), "itens": itens, "sem_admissao": sem_adm,
             "resumo": {"dobro": cont("dobro"), "urgente": cont("urgente"), "atencao": cont("atencao"),
-                       "prazo": cont("prazo"), "programada": cont("programada")}}
+                       "prazo": cont("prazo"), "programada": cont("programada"),
+                       "em_ferias": sum(1 for i in itens if any(p.get("em_ferias") for p in i["periodos"]))}}   # (04/12/2026) pessoas, não períodos
 
 
 async def _ferias_periodo_valido(cid, aq_ini):
