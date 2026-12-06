@@ -4,6 +4,11 @@
  * As regras do cálculo são do servidor (admin/api/routers/comissoes.py): a tela só mostra e envia o que a gestão digita.
  *   RhComissoes.abrir()                          → tela Comissões (lista dos operadores do mês)
  *   RhComissoes.abaRemuneracao(colaboradorId, el) → aba da ficha
+ *
+ * (05/12/2026) Colunas da conferência em três blocos, decisão da Edvania:
+ *   identificação (Dia, Equip., Cliente, OS) · conferência em cinza (Medição, Trab., Cobr.) · o que paga
+ *   (METROS, HORAS DE COMISSÃO, VALOR DO DIA — nesta ordem, metros antes de horas).
+ *   O RECIBO (entrega 3, ainda não programada) deve seguir a MESMA ordem desta tela, no corpo e no rodapé.
  */
 (function () {
   'use strict';
@@ -24,12 +29,15 @@
     + '.rcm-nota{font-size:11px;color:#64748B}'
     + '.rcm-bloco{border:1px solid #D9E1EC;border-radius:8px;background:#fff;padding:10px 12px;margin-bottom:12px}'
     + '.rcm-bloco b.t{color:#1A2A5E}'
-    + '.rcm-tot td{font-weight:700;border-top:2px solid #D9E1EC;background:#F8FAFD}';
+    + '.rcm-tot td{font-weight:700;border-top:2px solid #D9E1EC;background:#F8FAFD}'
+    + '.rcm-tab .rcm-sep{border-left:2px solid #D9E1EC}';
   function css() { if (document.getElementById('rcm-css')) return; var s = document.createElement('style'); s.id = 'rcm-css'; s.textContent = CSS; document.head.appendChild(s); }
 
   var _mes = null, _lista = null, _conf = null;
   var nBR = function (v, casas) { return v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas == null ? 2 : casas, maximumFractionDigits: 2 }); };
   var horas = function (v) { return nBR(v, 1); };
+  // (05/12/2026) metros com "m" e sem ",00": "49,00" ao lado do Valor do dia era lido como reais
+  var metros = function (v) { return nBR(v, 0) + ' m'; };
   var mesAtual = function () { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   var mesBR = function (m) { return m.slice(5, 7) + '/' + m.slice(0, 4); };
   var MED = { horimetro: 'Hora', diaria: 'Diária', viagem: 'Viagem', metros: 'Metros', km: 'Km' };
@@ -56,15 +64,15 @@
       _lista = d.operadores;
       if (!_lista.length) { el.innerHTML = '<div class="vazio">Nenhum operador com remuneração cadastrada ou registro em ' + mesBR(_mes) + '.<br>A remuneração é cadastrada na ficha do colaborador, aba Remuneração.</div>'; return; }
       var t = { h: 0, m: 0, vd: 0, tot: 0 };
-      el.innerHTML = '<table class="rcm-tab"><thead><tr><th>Operador</th><th class="n">Registros</th><th class="n">Horas</th><th class="n">Metros</th><th class="n">Valores do dia</th><th class="n">Total da comissão</th><th>Situação</th></tr></thead><tbody>'
+      el.innerHTML = '<table class="rcm-tab"><thead><tr><th>Operador</th><th class="n">Registros</th><th class="n">Metros</th><th class="n">Horas</th><th class="n">Valores do dia</th><th class="n">Total da comissão</th><th>Situação</th></tr></thead><tbody>'
         + _lista.map(function (o) {
           var x = o.totais; t.h += x.horas; t.m += x.metros; t.vd += x.valor_dias; t.tot += x.total;
           var sit = !o.tem_remuneracao ? '<span class="rcm-pend">sem remuneração cadastrada</span>'
             : o.pendencias ? '<span class="rcm-pend">' + o.pendencias + (o.pendencias > 1 ? ' pendências' : ' pendência') + '</span>' : 'sem pendência';
-          return '<tr class="rcm-clique" data-id="' + esc(o.colaborador_id) + '"><td><b>' + esc(o.nome) + '</b></td><td class="n">' + o.registros + '</td><td class="n">' + horas(x.horas) + '</td><td class="n">' + nBR(x.metros)
+          return '<tr class="rcm-clique" data-id="' + esc(o.colaborador_id) + '"><td><b>' + esc(o.nome) + '</b></td><td class="n">' + o.registros + '</td><td class="n">' + (x.metros ? metros(x.metros) : '') + '</td><td class="n">' + horas(x.horas)
             + '</td><td class="n">' + (x.valor_dias ? moeda(x.valor_dias) : '') + '</td><td class="n">' + moeda(x.total) + '</td><td>' + sit + '</td></tr>';
         }).join('')
-        + '<tr class="rcm-tot"><td>Total</td><td></td><td class="n">' + horas(t.h) + '</td><td class="n">' + nBR(t.m) + '</td><td class="n">' + moeda(t.vd) + '</td><td class="n">' + moeda(t.tot) + '</td><td></td></tr></tbody></table>';
+        + '<tr class="rcm-tot"><td>Total</td><td></td><td class="n">' + metros(t.m) + '</td><td class="n">' + horas(t.h) + '</td><td class="n">' + moeda(t.vd) + '</td><td class="n">' + moeda(t.tot) + '</td><td></td></tr></tbody></table>';
       Array.prototype.forEach.call(el.querySelectorAll('tr[data-id]'), function (tr) { tr.onclick = function () { conferir(tr.getAttribute('data-id')); }; });
     }).catch(function (e) { el.innerHTML = '<div class="vazio erro">' + esc(e.message) + '</div>'; });
   }
@@ -99,26 +107,28 @@
       return dia.registros.map(function (r, i) {
         var q = r.tipo === 'diaria' ? nBR(r.diarias || 1, 0) + ' diária' + ((r.diarias || 1) > 1 ? 's' : '') : r.tipo === 'viagem' ? nBR(r.viagens, 0) + ' viag.' : '';
         var travado = r.origem === 'valor_dia' || r.origem === 'nao_comissiona';
+        var soMetro = r.origem === 'metros' && r.horas_manual == null;   // paga por metro: não há horas a digitar (a caixa só fica se já houver hora digitada, para poder apagar)
         var campo = travado
           ? '<span class="rcm-riscado">' + horas(r.horas_sugeridas) + '</span>'
+          : soMetro ? '<span class="rcm-nota">—</span>'
           : '<input class="rcm-in" inputmode="decimal" aria-label="Horas de comissão" data-reg="' + r.id + '" value="' + (r.horas_manual != null ? horas(r.horas_manual) : '') + '" placeholder="' + horas(r.horas_sugeridas) + '">';
         var sit = r.pendencia ? '<span class="rcm-pend">' + (r.pendencia === 'valor_dia' ? 'informar o valor do dia' : 'informar as horas') + '</span>' : '<span class="rcm-nota">' + (ORIGEM[r.origem] || '') + '</span>';
         return '<tr class="' + (i === 0 ? 'rcm-dia1' : '') + (folga ? ' rcm-folga' : '') + '">' + (i === 0 ? ini : '')
-          + '<td>' + esc(r.os_numero) + '</td><td>' + esc(r.cliente) + '</td><td>' + esc(r.equipamento) + '</td><td>' + (MED[r.tipo] || esc(r.tipo)) + (q ? ' <span class="rcm-nota">' + q + '</span>' : '') + '</td>'
-          + '<td class="n">' + (r.horas_trabalhadas ? horas(r.horas_trabalhadas) : '') + '</td><td class="n rcm-nota">' + (r.horas_cobradas ? horas(r.horas_cobradas) : '') + '</td>'
-          + '<td class="n">' + campo + '</td><td class="n">' + (r.metros ? nBR(r.metros) : '') + '</td>' + (i === 0 ? vd : '') + '<td>' + sit + '</td></tr>';
+          + '<td>' + esc(r.equipamento) + '</td><td>' + esc(r.cliente) + '</td><td>' + esc(r.os_numero) + '</td><td>' + (MED[r.tipo] || esc(r.tipo)) + (q ? ' <span class="rcm-nota">' + q + '</span>' : '') + '</td>'
+          + '<td class="n rcm-nota">' + (r.horas_trabalhadas ? horas(r.horas_trabalhadas) : '') + '</td><td class="n rcm-nota">' + (r.horas_cobradas ? horas(r.horas_cobradas) : '') + '</td>'
+          + '<td class="n rcm-sep">' + (r.metros ? metros(r.metros) : '') + '</td><td class="n">' + campo + '</td>' + (i === 0 ? vd : '') + '<td>' + sit + '</td></tr>';
       }).join('');
     }).join('');
     var vh = rem ? rem.valor_hora : 0, vm = rem ? rem.valor_metro : 0;
     var rod = '<table class="rcm-tab" style="max-width:520px;margin-top:12px"><tbody>'
+      + '<tr><td>Total em metros</td><td class="n">' + metros(t.metros) + ' × ' + moeda(vm) + '</td><td class="n">' + moeda(t.valor_metros) + '</td></tr>'
       + '<tr><td>Total em horas</td><td class="n">' + horas(t.horas) + ' h × ' + moeda(vh) + '</td><td class="n">' + moeda(t.valor_horas) + '</td></tr>'
-      + '<tr><td>Total em metros</td><td class="n">' + nBR(t.metros) + ' m × ' + moeda(vm) + '</td><td class="n">' + moeda(t.valor_metros) + '</td></tr>'
       + '<tr><td>Valores do dia</td><td></td><td class="n">' + moeda(t.valor_dias) + '</td></tr>'
       + '<tr class="rcm-tot"><td>Total da comissão</td><td></td><td class="n" id="rcm-total">' + moeda(t.total) + '</td></tr></tbody></table>';
     corpo().innerHTML = cab + pend
-      + '<div class="painel" style="overflow:auto"><table class="rcm-tab"><thead><tr><th>Dia</th><th>OS</th><th>Cliente</th><th>Equip.</th><th>Medição</th><th class="n">Trab.</th><th class="n">Cobr.</th><th class="n">Horas de comissão</th><th class="n">Metros</th><th class="n">Valor do dia (R$)</th><th>Situação</th></tr></thead><tbody>'
-      + linhas + '</tbody></table></div>' + rod
-      + '<div class="hint" style="margin-top:8px">Horas de comissão: o número em cinza é o que o sistema sugere; digite só para mudar e apague para voltar à sugestão. Valor do dia (plantão, diária diferenciada): com ele, as horas daquele dia aparecem riscadas e não são pagas. “Cobr.” é só para conferência.</div>';
+      + '<div class="painel" style="overflow:auto"><table class="rcm-tab"><thead><tr><th>Dia</th><th>Equip.</th><th>Cliente</th><th>OS</th><th>Medição</th><th class="n">Trab.</th><th class="n">Cobr.</th><th class="n rcm-sep">Metros</th><th class="n">Horas de comissão</th><th class="n">Valor do dia (R$)</th><th>Situação</th></tr></thead><tbody>'
+      + linhas + '<tr class="rcm-tot"><td colspan="7">Total do mês</td><td class="n rcm-sep">' + metros(t.metros) + '</td><td class="n">' + horas(t.horas) + ' h</td><td class="n">' + (t.valor_dias ? moeda(t.valor_dias) : '') + '</td><td></td></tr></tbody></table></div>' + rod
+      + '<div class="hint" style="margin-top:8px">Horas de comissão: o número em cinza é o que o sistema sugere; digite só para mudar e apague para voltar à sugestão. Valor do dia (plantão, diária diferenciada): com ele, as horas daquele dia aparecem riscadas e não são pagas. “Trab.” e “Cobr.” (em cinza) são só para conferência; o que paga são as três colunas seguintes.</div>';
     document.getElementById('rcm-voltar').onclick = abrir;
     Array.prototype.forEach.call(corpo().querySelectorAll('input[data-reg]'), function (inp) {
       inp.onchange = function () {

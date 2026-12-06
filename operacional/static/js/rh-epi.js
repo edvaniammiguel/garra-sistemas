@@ -45,6 +45,7 @@
     + '.rep-cl{width:100%;min-width:44px;height:32px;border:0;background:none;cursor:pointer;font-size:13px;font-weight:700;color:#1A2A5E}'
     + '.rep-cl:hover{background:#EEF2F7}.rep-cl:focus-visible{outline:2px solid #E8820C;outline-offset:-2px}'
     + '.rep-cl[data-c="E"]{font-weight:500;color:#64748B}'
+    + '.rep-clique{cursor:pointer}.rep-clique:hover td{background:#F8FAFD}'
     + '.rep-voltar{display:none}'
     + '@media (max-width:820px){.rep-doc{grid-template-columns:minmax(0,1fr)}.rep-ln{grid-template-columns:minmax(0,1fr) 64px}.rep-ln > :nth-child(3){grid-column:1}.rep-ln .rep-x{grid-column:1 / -1;justify-self:end;width:44px;margin-bottom:8px}'
     + '.rep-doc.rep-aberto .rep-lista{display:none}.rep-doc:not(.rep-aberto) .rep-det{display:none}.rep-voltar{display:inline-block}}';
@@ -378,13 +379,13 @@
         + (p.sem_folha.length ? '<span class="rep-aviso">' + p.sem_folha.length + ' folha(s) sem a assinada anexada</span>' : 'todas as folhas com a assinada anexada')
         + '</span><span style="display:flex;gap:6px"><button class="btn" id="rep-pimp">Imprimir</button><button class="btn" id="rep-pxls">Excel</button></span></div>';
       h += '<div class="rep-sec">Pendências dos itens básicos</div>' + tab(['Colaborador', 'Cargo', 'Item', 'Situação', 'Última entrega', 'Próxima troca'], p.pendencias.map(function (x) {
-        return '<tr><td><a href="#" data-col="' + x.colaborador_id + '">' + esc(x.nome) + '</a></td><td>' + esc(x.cargo_nome) + '</td><td>' + esc(x.item) + '</td><td>' + (x.situacao === 'vence' ? '<span class="rep-aviso">' : '<span class="rep-pend">') + esc(x.situacao_txt) + '</span></td><td>' + (x.ultima ? br(x.ultima) : '—') + '</td><td>' + (x.proxima ? br(x.proxima) : '—') + '</td></tr>';
+        return '<tr class="rep-clique" data-col="' + x.colaborador_id + '" title="Abrir a ficha de EPI"><td>' + esc(x.nome) + '</td><td>' + esc(x.cargo_nome) + '</td><td>' + esc(x.item) + '</td><td>' + (x.situacao === 'vence' ? '<span class="rep-aviso">' : '<span class="rep-pend">') + esc(x.situacao_txt) + '</span></td><td>' + (x.ultima ? br(x.ultima) : '—') + '</td><td>' + (x.proxima ? br(x.proxima) : '—') + '</td></tr>';
       }), 'Todos os itens básicos exigidos pelos cargos estão entregues e em dia.');
       h += '<div class="rep-sec">Necessidade de compra</div>' + tab(['Item', 'Unidade', 'A entregar agora', 'Troca nos próximos 30 dias'], p.compra.map(function (x) {
         return '<tr><td>' + esc(x.item) + '</td><td>' + (x.unidade === 'PAR' ? 'par' : 'unidade') + '</td><td>' + x.pendentes + '</td><td>' + x.a_vencer + '</td></tr>';
       }), 'Nada a comprar pelas pendências de hoje.') + '<div class="rep-nota" style="margin-top:4px">É a quantidade que falta entregar. O estoque de EPI ainda não está ligado: confira o que há no almoxarifado antes de comprar.</div>';
       h += '<div class="rep-sec">Folhas sem a assinada anexada</div>' + tab(['Colaborador', 'Folha', 'Entrega', 'Entregue por', 'Itens', 'Há', ''], p.sem_folha.map(function (x) {
-        return '<tr><td><a href="#" data-col="' + x.colaborador_id + '">' + esc(x.nome) + '</a></td><td>' + x.folha + '</td><td>' + br(x.data) + '</td><td>' + esc(x.registrado_nome) + '</td><td>' + x.itens + '</td><td>' + x.dias + ' dia(s)</td><td class="a"><button class="btn peq" data-panx="' + x.entrega_id + '">Anexar folha assinada</button></td></tr>';
+        return '<tr class="rep-clique" data-col="' + x.colaborador_id + '" title="Abrir a ficha de EPI"><td>' + esc(x.nome) + '</td><td>' + x.folha + '</td><td>' + br(x.data) + '</td><td>' + esc(x.registrado_nome) + '</td><td>' + x.itens + '</td><td>' + x.dias + ' dia(s)</td><td class="a"><button class="btn peq" data-panx="' + x.entrega_id + '">Anexar folha assinada</button></td></tr>';
       }), 'Todas as entregas estão com a folha assinada anexada.');
       h += '<div class="rep-sec">Entregas do período</div><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px"><div style="width:150px"><label class="f" for="rep-pde">De</label><input type="date" id="rep-pde" value="' + p.de + '" max="' + hojeISO() + '"></div><div style="width:150px"><label class="f" for="rep-pate">Até</label><input type="date" id="rep-pate" value="' + p.ate + '" max="' + hojeISO() + '"></div></div>'
         + tab(['Data', 'Colaborador', 'Folha', 'Qtd.', 'CA', 'Equipamento', 'M.E.R', 'Função', 'Devolução', 'Entregue por', 'Assinada'], p.entregas.map(function (x) {
@@ -393,12 +394,13 @@
       el.innerHTML = h;
       var muda = function () { var a = el.querySelector('#rep-pde').value, b = el.querySelector('#rep-pate').value; if (!a || !b) return; if (a > b) { toast('A data inicial é depois da final'); return; } _pDe = a; _pAte = b; painel(el); };
       el.querySelector('#rep-pde').onchange = muda; el.querySelector('#rep-pate').onchange = muda;
-      each(el, 'a[data-col]', function (a) { a.onclick = function (ev) { ev.preventDefault(); try { tela('col'); abrir(a.getAttribute('data-col'), 'epi'); } catch (e) { } }; });
-      each(el, 'button[data-panx]', function (b) { b.onclick = function () { anexar(b.getAttribute('data-panx'), function () { painel(el); }); }; });
+      // (05/12/2026) pedido da Edvania: o nome não tem cara de link; a linha inteira abre a ficha, como nas outras listas
+      each(el, 'tr[data-col]', function (a) { a.onclick = function () { try { tela('col'); abrir(a.getAttribute('data-col'), 'epi'); } catch (e) { } }; });
+      each(el, 'button[data-panx]', function (b) { b.onclick = function (ev) { ev.stopPropagation(); anexar(b.getAttribute('data-panx'), function () { painel(el); }); }; });
       el.querySelector('#rep-pimp').onclick = function () {
         var w = window.open('', '_blank'); if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.'); return; }
         var c = el.querySelector('.painel').cloneNode(true);
-        each(c, 'button, input, label.f', function (x) { x.remove(); }); each(c, 'a', function (a) { a.replaceWith(document.createTextNode(a.textContent)); });
+        each(c, 'button, input, label.f', function (x) { x.remove(); }); each(c, 'tr[title]', function (r) { r.removeAttribute('title'); });
         w.document.open(); w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Painel de EPI · ' + br(p.hoje) + '</title><style>@page{size:A4 landscape;margin:10mm}*{font-family:Arial,Helvetica,sans-serif}body{font-size:10.5px;color:#111}h1{font-size:14px;color:#001F4D;margin:0 0 6px}' + CSS + '.rep-tab th{background:#001F4D;color:#fff}</style></head><body><h1>GARRA TERRAPLENAGEM — Painel de EPI · ' + br(p.hoje) + ' · entregas de ' + br(p.de) + ' a ' + br(p.ate) + '</h1>' + c.innerHTML + '</body></html>'); w.document.close();
         setTimeout(function () { try { w.focus(); w.print(); } catch (e) { } }, 400);
       };
