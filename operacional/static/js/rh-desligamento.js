@@ -33,7 +33,9 @@
         + (d.tem_login ? '<li>o login é desativado e a sessão aberta no celular ou no computador é encerrada na hora;</li><li>aparelhos, biometria e avisos no celular são revogados;</li>'
                        : '<li>esta ficha não tem login ligado: não há acesso a encerrar;</li>')
         + '<li>nada é apagado: OS, checklists e treinamentos continuam no histórico.</li></ul>'
-        + (ab || '<div class="rdl-nota" style="margin-top:10px">Nenhuma OS ou OT em aberto no nome dela.</div>'),
+        + (ab || '<div class="rdl-nota" style="margin-top:10px">Nenhuma OS ou OT em aberto no nome dela.</div>')
+        // (05/12/2026) EPI e uniforme que estão com a pessoa: recolher e registrar a devolução (M.E.R 3) na aba "EPI e uniforme"
+        + ((d.epi || []).length ? '<div class="rdl-tit">EPI e uniforme a devolver (registre a devolução na aba “EPI e uniforme”)</div><ul class="rdl-lista">' + d.epi.map(function (i) { return '<li>' + esc(i.descricao) + ' · ' + String(i.quantidade).replace('.', ',') + (i.unidade === 'PAR' ? ' par' : ' unid.') + ' · entregue em ' + i.data.split('-').reverse().join('/') + '</li>'; }).join('') + '</ul>' : ''),
         'Desligar', function () {
           return api('/rh/api/colaboradores/' + cid + '/desligar', { method: 'POST', body: JSON.stringify({ data: document.getElementById('rdl-data').value }) })
             .then(function (r) {

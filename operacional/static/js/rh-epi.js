@@ -11,6 +11,10 @@
  *   RhEpi.parItens(el)             → Parametrizar › EPI e uniforme › Itens
  *   RhEpi.parExig(el)              → Parametrizar › EPI e uniforme › Exigidos por cargo
  *   RhEpi.parFolha(el)             → Parametrizar › EPI e uniforme › Folha impressa
+ *   RhEpi.painel(el)               → (etapa 2) aba "Painel de EPI": pendências, necessidade, folhas sem assinatura, entregas
+ *
+ * Etapa 2 (05/12/2026): cada folha, depois de assinada à mão, é digitalizada e anexada na própria entrega
+ * ("Anexar folha assinada"). Com a folha anexada a entrega não pode mais ser excluída.
  */
 (function () {
   'use strict';
@@ -96,7 +100,8 @@
     if (!d.entregas.length) h += '<div class="rep-nota">Nenhuma entrega registrada no sistema.</div>';
     d.entregas.forEach(function (e) {
       h += '<div class="rep-folha"><div class="rep-folha-t"><span><b>Folha ' + e.folha + '</b> · ' + br(e.data) + ' · entregue por ' + esc(e.registrado_nome) + '</span><span style="display:flex;gap:6px">'
-        + '<button class="btn peq" data-imp="' + e.id + '">Imprimir folha</button>' + (e.minha ? '<button class="btn peq del" data-exc="' + e.id + '" title="excluir a entrega">✕</button>' : '') + '</span></div>'
+        + (e.assinada ? '<span class="rep-nota">assinada, anexada em ' + br(e.folha_em) + '</span><button class="btn peq" data-ver="' + e.id + '">Ver folha assinada</button>' : '<span class="rep-aviso">sem a folha assinada</span><button class="btn peq" data-anx="' + e.id + '">Anexar folha assinada</button>')
+        + '<button class="btn peq" data-imp="' + e.id + '">Imprimir folha</button>' + (e.minha && !e.assinada ? '<button class="btn peq del" data-exc="' + e.id + '" title="excluir a entrega">✕</button>' : '') + '</span></div>'
         + '<table class="rep-tab"><thead><tr><th>Qtd.</th><th>CA</th><th>Equipamento</th><th>M.E.R</th><th>Função</th><th>Devolução</th></tr></thead><tbody>'
         + e.itens.map(function (i) {
           var dev = i.data_devolucao ? br(i.data_devolucao) + (i.devolucao_minha ? ' <button class="btn peq" data-desf="' + i.id + '" title="desfazer a devolução">desfazer</button>' : '')
@@ -111,6 +116,8 @@
     b = el.querySelector('#rep-hist'); if (b) b.onclick = function () { imprimir(d.entregas.slice().reverse(), null); };
     each(el, 'button[data-imp]', function (x) { x.onclick = function () { imprimir([achar(x.getAttribute('data-imp'))], null); }; });
     each(el, 'button[data-exc]', function (x) { x.onclick = function () { excluir(x.getAttribute('data-exc')); }; });
+    each(el, 'button[data-anx]', function (x) { x.onclick = function () { anexar(x.getAttribute('data-anx'), recarregar); }; });
+    each(el, 'button[data-ver]', function (x) { x.onclick = function () { verFolha(x.getAttribute('data-ver')); }; });
     each(el, 'button[data-dev]', function (x) { x.onclick = function () { devolver(x.getAttribute('data-dev'), x.getAttribute('data-min')); }; });
     each(el, 'button[data-desf]', function (x) { x.onclick = function () { if (!confirm('Desfazer a devolução deste item?')) return; api(R + '/entrega-itens/' + x.getAttribute('data-desf') + '/devolucao', { method: 'POST', body: JSON.stringify({ data: null }) }).then(recarregar).catch(erro); }; });
   }
@@ -126,6 +133,24 @@
     if (!confirm('Excluir a Folha ' + e.folha + ' (' + br(e.data) + ', ' + e.itens.length + ' item(ns))?\n\nUse só para entrega lançada por engano. Se a folha já foi assinada, guarde o papel.')) return;
     api(R + '/entregas/' + id, { method: 'DELETE' }).then(function () { toast('Entrega excluída'); recarregar(); }).catch(erro);
   }
+  /* ── etapa 2: folha assinada ── */
+  function tok() { try { return sessionStorage.getItem('garra_rh_token') || localStorage.getItem('garra_token') || ''; } catch (e) { return ''; } }
+  function anexar(eid, depois) {
+    var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/pdf,image/jpeg,image/png,image/webp';
+    inp.onchange = function () {
+      var f = inp.files && inp.files[0]; if (!f) return;
+      if (f.size > 10 * 1024 * 1024) { toast('Arquivo acima de 10 MB'); return; }
+      var fd = new FormData(); fd.append('ficheiro', f);
+      toast('Enviando a folha…');
+      api(R + '/entregas/' + eid + '/folha', { method: 'POST', body: fd }).then(function () { toast('Folha assinada anexada'); if (depois) depois(); }).catch(erro);
+    };
+    inp.click();
+  }
+  function verFolha(eid) {
+    var w = window.open('', '_blank');
+    api(R + '/entregas/' + eid + '/folha').then(function (r) { if (w) w.location = r.url; else location.href = r.url; }).catch(function (e) { if (w) w.close(); erro(e); });
+  }
+
   function devolver(lid, min) {
     modal('Registrar devolução (M.E.R 3)',
       '<div style="max-width:220px"><label class="f" for="rep-dd">Data da devolução</label><input type="date" id="rep-dd" value="' + hojeISO() + '" min="' + min + '" max="' + hojeISO() + '"></div>'
@@ -339,5 +364,50 @@
     }).catch(function (e) { el.innerHTML = '<div class="vazio">' + esc(e.message || e) + '</div>'; });
   }
 
-  window.RhEpi = { aba: aba, entregador: entregador, parItens: parItens, parExig: parExig, parFolha: parFolha };
+  /* ══ Etapa 2 — Painel de EPI (só RH completo) ══ */
+  var _pDe = null, _pAte = null;
+  function painel(el) {
+    css();
+    if (!_pAte) { _pAte = hojeISO(); _pDe = _pAte.slice(0, 8) + '01'; }
+    el.innerHTML = '<div class="vazio">Carregando…</div>';
+    api(R + '/painel?de=' + _pDe + '&ate=' + _pAte).then(function (p) {
+      var tab = function (cab, linhas, vazio) { return linhas.length ? '<table class="rep-tab"><thead><tr>' + cab.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr></thead><tbody>' + linhas.join('') + '</tbody></table>' : '<div class="rep-nota">' + vazio + '</div>'; };
+      var agora = p.pendencias.filter(function (x) { return x.situacao !== 'vence'; }).length;
+      var h = '<div class="painel" style="padding:14px;overflow-x:auto"><div class="rep-cab"><span>'
+        + (agora ? '<span class="rep-pend">' + agora + ' item(ns) básico(s) a entregar</span>' : 'Nenhum item básico pendente') + ' · '
+        + (p.sem_folha.length ? '<span class="rep-aviso">' + p.sem_folha.length + ' folha(s) sem a assinada anexada</span>' : 'todas as folhas com a assinada anexada')
+        + '</span><span style="display:flex;gap:6px"><button class="btn" id="rep-pimp">Imprimir</button><button class="btn" id="rep-pxls">Excel</button></span></div>';
+      h += '<div class="rep-sec">Pendências dos itens básicos</div>' + tab(['Colaborador', 'Cargo', 'Item', 'Situação', 'Última entrega', 'Próxima troca'], p.pendencias.map(function (x) {
+        return '<tr><td><a href="#" data-col="' + x.colaborador_id + '">' + esc(x.nome) + '</a></td><td>' + esc(x.cargo_nome) + '</td><td>' + esc(x.item) + '</td><td>' + (x.situacao === 'vence' ? '<span class="rep-aviso">' : '<span class="rep-pend">') + esc(x.situacao_txt) + '</span></td><td>' + (x.ultima ? br(x.ultima) : '—') + '</td><td>' + (x.proxima ? br(x.proxima) : '—') + '</td></tr>';
+      }), 'Todos os itens básicos exigidos pelos cargos estão entregues e em dia.');
+      h += '<div class="rep-sec">Necessidade de compra</div>' + tab(['Item', 'Unidade', 'A entregar agora', 'Troca nos próximos 30 dias'], p.compra.map(function (x) {
+        return '<tr><td>' + esc(x.item) + '</td><td>' + (x.unidade === 'PAR' ? 'par' : 'unidade') + '</td><td>' + x.pendentes + '</td><td>' + x.a_vencer + '</td></tr>';
+      }), 'Nada a comprar pelas pendências de hoje.') + '<div class="rep-nota" style="margin-top:4px">É a quantidade que falta entregar. O estoque de EPI ainda não está ligado: confira o que há no almoxarifado antes de comprar.</div>';
+      h += '<div class="rep-sec">Folhas sem a assinada anexada</div>' + tab(['Colaborador', 'Folha', 'Entrega', 'Entregue por', 'Itens', 'Há', ''], p.sem_folha.map(function (x) {
+        return '<tr><td><a href="#" data-col="' + x.colaborador_id + '">' + esc(x.nome) + '</a></td><td>' + x.folha + '</td><td>' + br(x.data) + '</td><td>' + esc(x.registrado_nome) + '</td><td>' + x.itens + '</td><td>' + x.dias + ' dia(s)</td><td class="a"><button class="btn peq" data-panx="' + x.entrega_id + '">Anexar folha assinada</button></td></tr>';
+      }), 'Todas as entregas estão com a folha assinada anexada.');
+      h += '<div class="rep-sec">Entregas do período</div><div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px"><div style="width:150px"><label class="f" for="rep-pde">De</label><input type="date" id="rep-pde" value="' + p.de + '" max="' + hojeISO() + '"></div><div style="width:150px"><label class="f" for="rep-pate">Até</label><input type="date" id="rep-pate" value="' + p.ate + '" max="' + hojeISO() + '"></div></div>'
+        + tab(['Data', 'Colaborador', 'Folha', 'Qtd.', 'CA', 'Equipamento', 'M.E.R', 'Função', 'Devolução', 'Entregue por', 'Assinada'], p.entregas.map(function (x) {
+          return '<tr><td>' + br(x.data) + '</td><td>' + esc(x.nome) + '</td><td>' + x.folha + '</td><td style="white-space:nowrap">' + qtd(x.quantidade) + ' ' + unid(x.unidade) + '</td><td>' + esc(x.ca) + '</td><td>' + esc(x.descricao) + '</td><td>' + x.mer + '</td><td>' + esc(x.classe) + '</td><td>' + (x.data_devolucao ? br(x.data_devolucao) : '') + '</td><td>' + esc(x.registrado_nome) + '</td><td>' + (x.assinada ? 'sim' : '<span class="rep-aviso">não</span>') + '</td></tr>';
+        }), 'Nenhuma entrega registrada neste período.') + '</div>';
+      el.innerHTML = h;
+      var muda = function () { var a = el.querySelector('#rep-pde').value, b = el.querySelector('#rep-pate').value; if (!a || !b) return; if (a > b) { toast('A data inicial é depois da final'); return; } _pDe = a; _pAte = b; painel(el); };
+      el.querySelector('#rep-pde').onchange = muda; el.querySelector('#rep-pate').onchange = muda;
+      each(el, 'a[data-col]', function (a) { a.onclick = function (ev) { ev.preventDefault(); try { tela('col'); abrir(a.getAttribute('data-col'), 'epi'); } catch (e) { } }; });
+      each(el, 'button[data-panx]', function (b) { b.onclick = function () { anexar(b.getAttribute('data-panx'), function () { painel(el); }); }; });
+      el.querySelector('#rep-pimp').onclick = function () {
+        var w = window.open('', '_blank'); if (!w) { toast('O navegador bloqueou a janela de impressão. Libere pop-ups para este site.'); return; }
+        var c = el.querySelector('.painel').cloneNode(true);
+        each(c, 'button, input, label.f', function (x) { x.remove(); }); each(c, 'a', function (a) { a.replaceWith(document.createTextNode(a.textContent)); });
+        w.document.open(); w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Painel de EPI · ' + br(p.hoje) + '</title><style>@page{size:A4 landscape;margin:10mm}*{font-family:Arial,Helvetica,sans-serif}body{font-size:10.5px;color:#111}h1{font-size:14px;color:#001F4D;margin:0 0 6px}' + CSS + '.rep-tab th{background:#001F4D;color:#fff}</style></head><body><h1>GARRA TERRAPLENAGEM — Painel de EPI · ' + br(p.hoje) + ' · entregas de ' + br(p.de) + ' a ' + br(p.ate) + '</h1>' + c.innerHTML + '</body></html>'); w.document.close();
+        setTimeout(function () { try { w.focus(); w.print(); } catch (e) { } }, 400);
+      };
+      el.querySelector('#rep-pxls').onclick = function () {
+        fetch(R + '/painel.xlsx?de=' + _pDe + '&ate=' + _pAte, { headers: { 'Authorization': 'Bearer ' + tok() } }).then(function (r) { if (!r.ok) throw new Error('Erro ' + r.status); return r.blob(); })
+          .then(function (b) { var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'garra-epi-' + hojeISO() + '.xlsx'; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000); }).catch(erro);
+      };
+    }).catch(function (e) { el.innerHTML = '<div class="vazio">' + esc(e.message || e) + '</div>'; });
+  }
+
+  window.RhEpi = { aba: aba, entregador: entregador, parItens: parItens, parExig: parExig, parFolha: parFolha, painel: painel };
 })();

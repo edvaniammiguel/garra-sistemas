@@ -1,5 +1,6 @@
-# Bateria — RH › EPI E UNIFORME, etapa 1 (05/12/2026): permissão por pessoa, itens, exigência por cargo (B/E),
+# Bateria — RH › EPI E UNIFORME (05/12/2026). Etapa 1: permissão por pessoa, itens, exigência por cargo (B/E),
 # entrega em folhas numeradas, devolução (M.E.R 3) e a regra "só quem registrou exclui".
+# Etapa 2: Painel de EPI (com Excel), folha assinada anexada e o que devolver no desligamento.
 # Dados 100% fictícios (nomes "BAT EPI …"), criados e apagados aqui.
 import datetime as dt
 from bat_base import teste, chamar, sql, sql1, status, igual, usuario, TAG, HOJE
@@ -196,3 +197,69 @@ def tabelas_em_paralelo():
     with ThreadPoolExecutor(8) as ex:
         res = list(ex.map(lambda _: chamar("admin", "GET", f"{R}/itens")[0], range(8)))
     igual(res, [200] * 8, "oito chamadas simultâneas")
+
+
+# ── Etapa 2 (05/12/2026): Painel de EPI, folha assinada e o que devolver no desligamento ──────────────────────────
+@teste("EPI", "painel: pendências dos básicos, necessidade de compra e folhas sem assinatura; só RH completo; Excel sai com as 4 abas")
+def painel():
+    _montar()
+    try:
+        status(chamar("admin", "POST", f"/permissoes/usuario/{usuario('op1')['id']}", {"rh_epi": True}), 200, "marcar op1")
+        status(chamar("op1", "GET", f"{R}/painel"), 403, "quem só entrega não abre o painel")
+        status(chamar("op1", "GET", f"{R}/painel.xlsx"), 403, "nem o Excel")
+        meu = lambda p, chave: [x for x in p[chave] if x.get("colaborador_id") == EST["col"]]
+        p = status(chamar("admin", "GET", f"{R}/painel"), 200, "painel")
+        igual(sorted((x["item"], x["situacao"]) for x in meu(p, "pendencias")),
+              sorted([("BAT EPI Botina " + TAG, "nunca"), ("BAT EPI Luva " + TAG, "nunca")]), "dois básicos nunca entregues; o específico não entra")
+        igual(any(x["colaborador_id"] == EST["deslig"] for x in p["pendencias"]), False, "desligado não gera pendência")
+        compra = {x["item"]: x for x in p["compra"]}
+        igual((compra["BAT EPI Botina " + TAG]["pendentes"], compra["BAT EPI Luva " + TAG]["pendentes"]), (1, 1), "necessidade: 1 botina e 1 luva")
+        velha = HOJE - dt.timedelta(days=170)        # luva troca a cada 6 meses: entregue há 170 dias, vence nos próximos 30
+        eid = status(_entregar("op1", [{"item_id": EST["botina"], "quantidade": 1, "mer": 4}, {"item_id": EST["luva"], "quantidade": 1, "mer": 4}], velha), 200, "entrega")["id"]
+        p = status(chamar("admin", "GET", f"{R}/painel?de={velha.isoformat()}&ate={HOJE.isoformat()}"), 200, "painel depois")
+        igual([(x["item"], x["situacao"]) for x in meu(p, "pendencias")], [("BAT EPI Luva " + TAG, "vence")], "só a luva, que troca em até 30 dias")
+        luva = {x["item"]: x for x in p["compra"]}["BAT EPI Luva " + TAG]
+        igual((luva["pendentes"], luva["a_vencer"]), (0, 1), "necessidade passa para a coluna dos próximos 30 dias")
+        sem = [x for x in p["sem_folha"] if x["entrega_id"] == eid]
+        igual((len(sem), sem[0]["itens"], sem[0]["dias"]), (1, 2, 170), "a entrega aparece como folha sem assinatura")
+        igual(sum(1 for x in p["entregas"] if x["nome"].startswith("BAT EPI Fulano")), 2, "duas linhas nas entregas do período")
+        fora = status(chamar("admin", "GET", f"{R}/painel?de={HOJE.isoformat()}&ate={HOJE.isoformat()}"), 200, "período sem a entrega")
+        igual(sum(1 for x in fora["entregas"] if x["nome"].startswith("BAT EPI Fulano")), 0, "fora do período não aparece")
+        status(chamar("admin", "GET", f"{R}/painel?de={HOJE.isoformat()}&ate={velha.isoformat()}"), 400, "datas invertidas")
+        import io, urllib.request, openpyxl
+        from bat_base import URL, token
+        r = urllib.request.urlopen(urllib.request.Request(URL + f"{R}/painel.xlsx?de={velha.isoformat()}&ate={HOJE.isoformat()}", headers={"Authorization": "Bearer " + token("admin")}), timeout=30)
+        wb = openpyxl.load_workbook(io.BytesIO(r.read()))
+        igual(wb.sheetnames, ["Pendências", "Necessidade", "Folhas sem assinatura", "Entregas"], "abas do Excel")
+        igual(any((ln[1] or "").startswith("BAT EPI Fulano") for ln in wb["Entregas"].iter_rows(min_row=4, values_only=True)), True, "a entrega está no Excel")
+    finally:
+        _limpar()
+
+
+@teste("EPI", "folha assinada: entrega com a folha anexada não se exclui; trocar ou tirar o anexo é só do RH completo; desligamento lista o que devolver")
+def folha_assinada_e_desligamento():
+    _montar()
+    try:
+        status(chamar("admin", "POST", f"/permissoes/usuario/{usuario('op1')['id']}", {"rh_epi": True}), 200, "marcar op1")
+        ontem = HOJE - dt.timedelta(days=1)
+        e1 = status(_entregar("op1", [{"item_id": EST["botina"], "quantidade": 1, "mer": 4}, {"item_id": EST["camisa"], "quantidade": 2, "mer": 4}], ontem), 200, "entrega 1")["id"]
+        e2 = status(_entregar("op1", [{"item_id": EST["botina"], "quantidade": 1, "mer": 1}]), 200, "troca da botina")["id"]
+        f = _ficha("op1"); igual([e["assinada"] for e in f["entregas"]], [False, False], "nascem sem a folha assinada")
+        status(chamar("op1", "GET", f"{R}/entregas/{e1}/folha"), 404, "sem folha anexada não há o que abrir")
+        # o envio do arquivo depende do armazenamento (fora do laboratório); a regra é conferida gravando o vínculo direto
+        sql("update rh.epi_entregas set folha_path='garra-rh:bat/folha.pdf', folha_nome='folha.pdf', folha_em=now(), folha_por='BAT' where id=$1::uuid", e1)
+        igual([e["assinada"] for e in _ficha("op1")["entregas"] if e["id"] == e1], [True], "a ficha mostra a folha anexada")
+        status(chamar("op1", "DELETE", f"{R}/entregas/{e1}"), 400, "entrega com folha assinada não se exclui, nem por quem registrou")
+        status(chamar("op1", "DELETE", f"{R}/entregas/{e1}/folha"), 403, "quem só entrega não tira o anexo")
+        status(chamar("admin", "DELETE", f"{R}/entregas/{e1}/folha"), 200, "RH completo tira o anexo")
+        igual(sql1("select folha_path from rh.epi_entregas where id=$1::uuid", e1)["folha_path"], None, "vínculo removido")
+        # desligamento: o último de cada item, sem devolução
+        d = status(chamar("admin", "GET", f"/rh/api/colaboradores/{EST['col']}/desligamento"), 200, "prévia do desligamento")
+        igual(sorted((x["descricao"], x["quantidade"], x["data"]) for x in d["epi"]),
+              sorted([("BAT EPI Botina " + TAG, 1.0, HOJE.isoformat()), ("BAT EPI Camisa " + TAG, 2.0, ontem.isoformat())]), "a botina trocada conta uma vez só (a última)")
+        lid = [i["id"] for e in _ficha()["entregas"] if e["id"] == e2 for i in e["itens"]][0]
+        status(chamar("admin", "POST", f"{R}/entrega-itens/{lid}/devolucao", {"data": HOJE.isoformat()}), 200, "devolve a botina")
+        d = status(chamar("admin", "GET", f"/rh/api/colaboradores/{EST['col']}/desligamento"), 200, "prévia depois da devolução")
+        igual([x["descricao"] for x in d["epi"]], ["BAT EPI Camisa " + TAG], "devolvido sai da lista")
+    finally:
+        _limpar()

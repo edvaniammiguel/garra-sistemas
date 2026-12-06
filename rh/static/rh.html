@@ -158,6 +158,7 @@ table.pmz-grade tbody tr:hover td{background:#F8FAFD}
 <div class="topo">
   <button class="on" data-t="col" onclick="tela('col')">Colaboradores</button>
   <button data-t="pnr" onclick="tela('pnr')">Painel de NRs</button>
+  <button data-t="pepi" onclick="tela('pepi')" id="bt-pepi" style="display:none">Painel de EPI</button><!-- (05/12/2026) só RH completo -->
   <button data-t="aniv" onclick="tela('aniv')" id="bt-aniv" style="display:none">Aniversariantes</button>
   <button data-t="fer" onclick="tela('fer')" id="bt-fer" style="display:none">Férias</button>
   <button data-t="com" onclick="tela('com')" id="bt-com" style="display:none">Comissões</button><!-- (02/12/2026) só para quem tem "RH — Fechamento mensal" -->
@@ -234,6 +235,7 @@ table.pmz-grade tbody tr:hover td{background:#F8FAFD}
 <section class="tela" id="t-com"><div id="com-corpo"></div></section>
 <!-- (05/12/2026) tela de quem só tem "RH — Entregar EPI": lista enxuta + EPI do colaborador (rh-epi.js) -->
 <section class="tela" id="t-epi"><div id="epi-corpo"></div></section>
+<section class="tela" id="t-pepi"><div id="pepi-corpo"></div></section>
 
 <section class="tela" id="t-par">
   <!-- (05/12/2026) Parametrizar com menu de tópicos: um assunto por vez, em largura total. Os ids par-* dos conteúdos não mudaram. -->
@@ -345,7 +347,7 @@ async function iniciar(){
   }
   document.getElementById('eu').textContent = (EU.nome || '') + (EU.pode_rh ? ' · RH completo' : ' · só NRs');
   if (!EU.pode_rh) _aba = 'nrs';   // quem só vê NRs abre a ficha direto nelas
-  if (EU.pode_rh) { document.getElementById('bt-aniv').style.display = ''; document.getElementById('bt-fer').style.display = ''; document.getElementById('bt-par').style.display = ''; document.getElementById('acoes-lista').style.display = 'flex'; }
+  if (EU.pode_rh) { document.getElementById('bt-pepi').style.display = ''; document.getElementById('bt-aniv').style.display = ''; document.getElementById('bt-fer').style.display = ''; document.getElementById('bt-par').style.display = ''; document.getElementById('acoes-lista').style.display = 'flex'; }
   // (02/12/2026) Comissões e aba Remuneração: só para quem tem a permissão por pessoa "RH — Fechamento mensal"
   try { EU.pode_fech = !!(await api('/rh/api/comissoes/eu')).pode; } catch(e){ EU.pode_fech = false; }
   if (EU.pode_fech) { document.getElementById('bt-com').style.display = ''; document.getElementById('bt-par').style.display = ''; }   // (05/12/2026) feriados ficam em Parametrizar
@@ -366,6 +368,7 @@ function tela(t){
   if (t === 'aniv') carregarAniv();
   if (t === 'fer') carregarFerias();
   if (t === 'com') RhComissoes.abrir();
+  if (t === 'pepi') RhEpi.painel(document.getElementById('pepi-corpo'));   // (05/12/2026)
 }
 
 /* ══ LISTA ══ */
@@ -1482,8 +1485,8 @@ iniciar();
 </script>
 <!-- (15/11/2026) tour guiado "▶ Como fazer" — motor + roteiros desta tela -->
 <script src="/operacional/static/js/rh-comissoes.js?v=20261205"></script>
-<script src="/operacional/static/js/rh-desligamento.js?v=20261202"></script>
-<script src="/operacional/static/js/rh-epi.js?v=20261205"></script><!-- (05/12/2026) EPI e uniforme -->
+<script src="/operacional/static/js/rh-desligamento.js?v=20261205"></script>
+<script src="/operacional/static/js/rh-epi.js?v=20261205b"></script><!-- (05/12/2026) EPI e uniforme -->
 <script src="/operacional/static/js/guia.js"></script>
 <script src="/operacional/static/js/guias-rh.js?v=20261205"></script>
 </body>

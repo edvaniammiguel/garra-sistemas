@@ -27,12 +27,26 @@ Nenhuma rota devolve CPF, telefone, custo da hora ou qualquer valor em reais.
 Toda gravação vai para a página de Logs pelo middleware do sistema (quem, quando, qual rota).
 
 Tabelas (schema rh): epi_itens, epi_cargo, epi_tamanhos, epi_entregas, epi_entrega_itens.
-Etapa 2 (não programada): Painel de EPI, anexar a folha assinada, itens a devolver no desligamento.
+
+ETAPA 2 (05/12/2026):
+  • Folha assinada: a folha de cada entrega, depois de assinada à mão, é digitalizada e anexada (PDF ou foto, no
+    armazenamento privado do RH). Com a folha anexada a entrega não pode mais ser excluída. Quem entrega anexa;
+    trocar ou tirar o anexo é só do RH completo.
+  • Painel de EPI (só RH completo): pendências dos itens básicos, folhas sem assinatura anexada, necessidade de compra
+    (quantas unidades faltam entregar — não há estoque ligado, então é a necessidade, não o saldo) e as entregas do
+    período, com Excel.
+  • Desligamento: epi_a_devolver() dá a lista do que está com a pessoa (o último de cada item, sem devolução) para a
+    janela "Desligar da empresa" (routers/rh_desligamento.py).
 """
 import asyncio
 from datetime import date as _date
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import io
+import re
+import uuid as _uuid
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 
 from core.auth import verificar_token
 from core.db import ajard_query
@@ -145,6 +159,11 @@ async def _criar_tabelas():
                devolucao_nome TEXT)""",
         "CREATE INDEX IF NOT EXISTS epi_entregas_colab ON rh.epi_entregas (colaborador_id, data DESC)",
         "CREATE INDEX IF NOT EXISTS epi_entrega_itens_ent ON rh.epi_entrega_itens (entrega_id)",
+        # etapa 2 (05/12/2026): a folha assinada, digitalizada
+        "ALTER TABLE rh.epi_entregas ADD COLUMN IF NOT EXISTS folha_path TEXT",
+        "ALTER TABLE rh.epi_entregas ADD COLUMN IF NOT EXISTS folha_nome TEXT",
+        "ALTER TABLE rh.epi_entregas ADD COLUMN IF NOT EXISTS folha_em TIMESTAMPTZ",
+        "ALTER TABLE rh.epi_entregas ADD COLUMN IF NOT EXISTS folha_por TEXT",
     ):
         try:
             await ajard_query(sql, fetch="none")
@@ -241,7 +260,8 @@ async def _exigidos(cargo_codigo, cid, hoje):
 
 async def _entregas(cid, login):
     ents = await ajard_query(
-        """SELECT id, folha, data, cargo_nome, registrado_login, registrado_nome FROM rh.epi_entregas
+        """SELECT id, folha, data, cargo_nome, registrado_login, registrado_nome, folha_path, folha_por,
+                  (folha_em AT TIME ZONE 'America/Sao_Paulo')::date AS folha_dia FROM rh.epi_entregas
             WHERE colaborador_id=%s::uuid ORDER BY data DESC, folha DESC""", (cid,)) or []
     if not ents:
         return []
@@ -258,7 +278,9 @@ async def _entregas(cid, login):
              "devolucao_minha": (i["devolucao_login"] or "").lower() == login})
     return [{"id": str(e["id"]), "folha": e["folha"], "data": e["data"].isoformat(), "cargo_nome": e["cargo_nome"] or "",
              "registrado_nome": e["registrado_nome"] or e["registrado_login"],
-             "minha": (e["registrado_login"] or "").lower() == login, "itens": por.get(e["id"], [])} for e in ents]
+             "minha": (e["registrado_login"] or "").lower() == login, "itens": por.get(e["id"], []),
+             "assinada": bool(e["folha_path"]), "folha_em": e["folha_dia"].isoformat() if e["folha_dia"] else None,   # dia no horário de Brasília
+             "folha_por": e["folha_por"] or ""} for e in ents]
 
 
 def _login(payload):
@@ -510,13 +532,15 @@ async def entrega_excluir(eid: str, payload=Depends(verificar_epi)):
     """Só quem registrou exclui (21/11/2026). Entrega com item já devolvido não se exclui."""
     await garantir_epi()
     try:
-        e = await ajard_query("SELECT id, registrado_login FROM rh.epi_entregas WHERE id=%s::uuid", (eid,), fetch="one")
+        e = await ajard_query("SELECT id, registrado_login, folha_path FROM rh.epi_entregas WHERE id=%s::uuid", (eid,), fetch="one")
     except Exception:
         e = None
     if not e:
         raise HTTPException(status_code=404, detail="Entrega não encontrada")
     if (e["registrado_login"] or "").lower() != _login(payload):
         raise HTTPException(status_code=403, detail="Só quem registrou a entrega pode excluí-la")
+    if e["folha_path"]:
+        raise HTTPException(status_code=400, detail="Esta entrega já tem a folha assinada anexada: não pode ser excluída")
     if await ajard_query("SELECT 1 AS x FROM rh.epi_entrega_itens WHERE entrega_id=%s AND data_devolucao IS NOT NULL LIMIT 1", (e["id"],), fetch="one"):
         raise HTTPException(status_code=400, detail="Esta entrega já tem item devolvido: não pode ser excluída")
     await ajard_query("DELETE FROM rh.epi_entregas WHERE id=%s", (e["id"],), fetch="none")
@@ -553,3 +577,205 @@ async def devolucao(lid: str, request: Request, payload=Depends(verificar_epi)):
     await ajard_query("UPDATE rh.epi_entrega_itens SET data_devolucao=%s, devolucao_login=%s, devolucao_nome=%s WHERE id=%s",
                       (data, _login(payload), payload.get("nome") or _login(payload), ln["id"]), fetch="none")
     return {"ok": True}
+
+
+# ══════════════════════════════════════════════════════════════
+# ETAPA 2 — FOLHA ASSINADA
+# ══════════════════════════════════════════════════════════════
+_TIPOS_FOLHA = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+async def _entrega(eid):
+    try:
+        e = await ajard_query("SELECT id, colaborador_id, folha, folha_path FROM rh.epi_entregas WHERE id=%s::uuid", (eid,), fetch="one")
+    except Exception:
+        e = None
+    if not e:
+        raise HTTPException(status_code=404, detail="Entrega não encontrada")
+    return e
+
+
+@router.post(R + "/entregas/{eid}/folha")
+async def folha_anexar(eid: str, ficheiro: UploadFile = File(...), payload=Depends(verificar_epi)):
+    """Anexa a folha assinada (PDF ou foto). Trocar uma folha já anexada: só RH completo."""
+    await garantir_epi()
+    e = await _entrega(eid)
+    if e["folha_path"] and not await tem_modulo(payload, {"rh"}):
+        raise HTTPException(status_code=403, detail="Esta entrega já tem folha anexada. Só o RH completo pode trocar.")
+    ctype = (ficheiro.content_type or "").lower()
+    if ctype not in _TIPOS_FOLHA:
+        raise HTTPException(status_code=415, detail="Envie a folha em PDF ou foto (JPG/PNG)")
+    dados = await ficheiro.read()
+    if not dados:
+        raise HTTPException(status_code=400, detail="Arquivo vazio")
+    if len(dados) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Arquivo acima de 10 MB")
+    from routers.rh import _comprimir, _rh_upload
+    if ctype.startswith("image/"):
+        dados, ctype = _comprimir(dados, ctype)
+    path = _rh_upload(dados, f"colaboradores/{e['colaborador_id']}/epi/folha{e['folha']}_{_uuid.uuid4().hex[:8]}.{_TIPOS_FOLHA[ctype]}", ctype)
+    nome = re.sub(r"[^\w.\- ]", "", ficheiro.filename or "folha")[:80]
+    await ajard_query("UPDATE rh.epi_entregas SET folha_path=%s, folha_nome=%s, folha_em=now(), folha_por=%s WHERE id=%s",
+                      (path, nome, payload.get("nome") or _login(payload), e["id"]), fetch="none")
+    return {"ok": True}
+
+
+@router.get(R + "/entregas/{eid}/folha")
+async def folha_link(eid: str, payload=Depends(verificar_epi)):
+    await garantir_epi()
+    e = await _entrega(eid)
+    if not e["folha_path"]:
+        raise HTTPException(status_code=404, detail="Esta entrega ainda não tem a folha assinada anexada")
+    from routers.rh import _rh_link
+    url = _rh_link(e["folha_path"])
+    if not url:
+        raise HTTPException(status_code=502, detail="Não foi possível abrir a folha agora (armazenamento indisponível)")
+    return {"url": url}
+
+
+@router.delete(R + "/entregas/{eid}/folha")
+async def folha_tirar(eid: str, payload=Depends(verificar_epi_rh)):
+    """Tira o anexo (folha errada). Só RH completo. O arquivo fica no armazenamento; some o vínculo."""
+    await garantir_epi()
+    e = await _entrega(eid)
+    await ajard_query("UPDATE rh.epi_entregas SET folha_path=NULL, folha_nome=NULL, folha_em=NULL, folha_por=NULL WHERE id=%s", (e["id"],), fetch="none")
+    return {"ok": True}
+
+
+# ══════════════════════════════════════════════════════════════
+# ETAPA 2 — O QUE ESTÁ COM A PESSOA (desligamento)
+# ══════════════════════════════════════════════════════════════
+async def epi_a_devolver(colaborador_id):
+    """O último de cada item entregue e ainda sem devolução. Entregas mais antigas do mesmo item foram substituídas
+    (M.E.R 1 ou 2) e não contam. Não levanta erro: o desligamento não pode travar por causa do EPI."""
+    try:
+        await garantir_epi()
+        rows = await ajard_query(
+            """SELECT DISTINCT ON (ei.item_id) ei.descricao, ei.quantidade, ei.unidade, e.data, e.folha, ei.data_devolucao
+                 FROM rh.epi_entrega_itens ei JOIN rh.epi_entregas e ON e.id = ei.entrega_id
+                WHERE e.colaborador_id = %s::uuid
+                ORDER BY ei.item_id, e.data DESC, e.folha DESC""", (str(colaborador_id),)) or []
+        return [{"descricao": r["descricao"], "quantidade": float(r["quantidade"]), "unidade": r["unidade"],
+                 "data": r["data"].isoformat(), "folha": r["folha"]} for r in rows if not r["data_devolucao"]]
+    except Exception as e:
+        print("EPI: falha ao listar itens a devolver:", e)
+        return []
+
+
+# ══════════════════════════════════════════════════════════════
+# ETAPA 2 — PAINEL DE EPI (só RH completo)
+# ══════════════════════════════════════════════════════════════
+_SIT_TXT = {"nunca": "Nunca entregue", "vencido": "Troca vencida", "vence": "Troca nos próximos 30 dias"}
+
+
+async def _painel(de: _date, ate: _date):
+    hoje = _hoje()
+    cols = await ajard_query(
+        """SELECT c.id, c.nome, c.cargo_codigo, cg.nome AS cargo_nome
+             FROM rh.colaboradores c LEFT JOIN rh.cargos cg ON cg.codigo = c.cargo_codigo
+            WHERE c.ativo AND c.situacao <> 'desligado' ORDER BY lower(c.nome)""") or []
+    basicos = await ajard_query(
+        """SELECT x.cargo_codigo, i.id, i.nome, i.unidade, i.troca_meses FROM rh.epi_cargo x JOIN rh.epi_itens i ON i.id = x.item_id
+            WHERE x.classe='B' AND i.ativo ORDER BY lower(i.nome)""") or []
+    ult = await ajard_query(
+        """SELECT e.colaborador_id, ei.item_id, max(e.data) AS ultima
+             FROM rh.epi_entrega_itens ei JOIN rh.epi_entregas e ON e.id = ei.entrega_id GROUP BY 1, 2""") or []
+    ultima = {(str(u["colaborador_id"]), str(u["item_id"])): u["ultima"] for u in ult}
+    por_cargo = {}
+    for b in basicos:
+        por_cargo.setdefault(b["cargo_codigo"], []).append(b)
+    pend, compra = [], {}
+    for c in cols:
+        for b in por_cargo.get(c["cargo_codigo"], []):
+            u = ultima.get((str(c["id"]), str(b["id"])))
+            sit, prox = situacao_item("B", u, b["troca_meses"], hoje)
+            if sit not in _SIT_TXT:
+                continue
+            pend.append({"colaborador_id": str(c["id"]), "nome": c["nome"], "cargo_nome": c["cargo_nome"] or "", "item": b["nome"],
+                         "situacao": sit, "situacao_txt": _SIT_TXT[sit], "ultima": u.isoformat() if u else None,
+                         "proxima": prox.isoformat() if prox else None})
+            k = compra.setdefault(str(b["id"]), {"item": b["nome"], "unidade": b["unidade"], "pendentes": 0, "a_vencer": 0})
+            k["a_vencer" if sit == "vence" else "pendentes"] += 1
+    ordem = {"nunca": 0, "vencido": 1, "vence": 2}
+    pend.sort(key=lambda x: (ordem[x["situacao"]], x["nome"].lower(), x["item"].lower()))
+    sem = await ajard_query(
+        """SELECT e.id, e.colaborador_id, c.nome, e.folha, e.data, e.registrado_nome, e.registrado_login,
+                  (SELECT count(*) FROM rh.epi_entrega_itens ei WHERE ei.entrega_id = e.id) AS itens
+             FROM rh.epi_entregas e JOIN rh.colaboradores c ON c.id = e.colaborador_id
+            WHERE e.folha_path IS NULL ORDER BY e.data, lower(c.nome)""") or []
+    ents = await ajard_query(
+        """SELECT e.data, c.nome, cg.nome AS cargo_nome, e.folha, ei.descricao, ei.ca, ei.quantidade, ei.unidade, ei.mer, ei.classe,
+                  ei.data_devolucao, e.registrado_nome, e.registrado_login, (e.folha_path IS NOT NULL) AS assinada
+             FROM rh.epi_entrega_itens ei JOIN rh.epi_entregas e ON e.id = ei.entrega_id
+             JOIN rh.colaboradores c ON c.id = e.colaborador_id LEFT JOIN rh.cargos cg ON cg.codigo = c.cargo_codigo
+            WHERE e.data BETWEEN %s AND %s ORDER BY e.data DESC, lower(c.nome), e.folha, ei.descricao""", (de, ate)) or []
+    return {
+        "de": de.isoformat(), "ate": ate.isoformat(), "hoje": hoje.isoformat(),
+        "pendencias": pend,
+        "compra": sorted(compra.values(), key=lambda x: (-x["pendentes"], -x["a_vencer"], x["item"].lower())),
+        "sem_folha": [{"entrega_id": str(r["id"]), "colaborador_id": str(r["colaborador_id"]), "nome": r["nome"], "folha": r["folha"],
+                       "data": r["data"].isoformat(), "registrado_nome": r["registrado_nome"] or r["registrado_login"], "itens": r["itens"],
+                       "dias": (hoje - r["data"]).days} for r in sem],
+        "entregas": [{"data": r["data"].isoformat(), "nome": r["nome"], "cargo_nome": r["cargo_nome"] or "", "folha": r["folha"],
+                      "descricao": r["descricao"], "ca": r["ca"] or "", "quantidade": float(r["quantidade"]), "unidade": r["unidade"],
+                      "mer": r["mer"], "classe": r["classe"] or "NA",
+                      "data_devolucao": r["data_devolucao"].isoformat() if r["data_devolucao"] else None,
+                      "registrado_nome": r["registrado_nome"] or r["registrado_login"], "assinada": r["assinada"]} for r in ents],
+    }
+
+
+def _periodo(de, ate):
+    hoje = _hoje()
+    a = _data(ate, "Data final") if ate else hoje
+    d = _data(de, "Data inicial") if de else a.replace(day=1)
+    if d > a:
+        raise HTTPException(status_code=400, detail="A data inicial é depois da final")
+    if (a - d).days > 1100:
+        raise HTTPException(status_code=400, detail="Período máximo de 3 anos")
+    return d, a
+
+
+@router.get(R + "/painel")
+async def painel(de: str = "", ate: str = "", payload=Depends(verificar_epi_rh)):
+    await garantir_epi()
+    return await _painel(*_periodo(de, ate))
+
+
+@router.get(R + "/painel.xlsx")
+async def painel_excel(de: str = "", ate: str = "", payload=Depends(verificar_epi_rh)):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    await garantir_epi()
+    p = await _painel(*_periodo(de, ate))
+    br = lambda d: f"{d[8:10]}/{d[5:7]}/{d[0:4]}" if d else ""
+    wb = Workbook()
+
+    def folha(ws, titulo, cab, linhas, larguras):
+        ws.append([f"GARRA TERRAPLENAGEM — {titulo}", "", "", f"Gerado em {br(p['hoje'])}"])
+        ws["A1"].font = Font(bold=True, size=13, color="001F4D")
+        ws.append([])
+        ws.append(cab)
+        for c in ws[3]:
+            c.font = Font(bold=True, color="FFFFFF"); c.fill = PatternFill("solid", fgColor="001F4D")
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for ln in linhas:
+            ws.append(ln)
+        for i, w in enumerate(larguras):
+            ws.column_dimensions[chr(65 + i)].width = w
+        ws.freeze_panes = "A4"
+
+    ws = wb.active; ws.title = "Pendências"
+    folha(ws, "EPI: pendências dos itens básicos", ["Colaborador", "Cargo", "Item", "Situação", "Última entrega", "Próxima troca"],
+          [[x["nome"], x["cargo_nome"], x["item"], x["situacao_txt"], br(x["ultima"]), br(x["proxima"])] for x in p["pendencias"]], [34, 30, 38, 28, 16, 16])
+    folha(wb.create_sheet("Necessidade"), "EPI: necessidade de compra", ["Item", "Unidade", "A entregar agora", "Troca nos próximos 30 dias"],
+          [[x["item"], "par" if x["unidade"] == "PAR" else "unidade", x["pendentes"], x["a_vencer"]] for x in p["compra"]], [40, 12, 18, 26])
+    folha(wb.create_sheet("Folhas sem assinatura"), "EPI: folhas sem a assinada anexada", ["Colaborador", "Folha", "Data da entrega", "Entregue por", "Itens", "Dias"],
+          [[x["nome"], x["folha"], br(x["data"]), x["registrado_nome"], x["itens"], x["dias"]] for x in p["sem_folha"]], [34, 8, 16, 26, 8, 8])
+    folha(wb.create_sheet("Entregas"), f"EPI: entregas de {br(p['de'])} a {br(p['ate'])}",
+          ["Data", "Colaborador", "Cargo", "Folha", "Qtd.", "Unid.", "CA", "Equipamento", "M.E.R", "Função", "Devolução", "Entregue por", "Folha assinada"],
+          [[br(x["data"]), x["nome"], x["cargo_nome"], x["folha"], x["quantidade"], "par" if x["unidade"] == "PAR" else "unid.", x["ca"], x["descricao"],
+            x["mer"], x["classe"], br(x["data_devolucao"]), x["registrado_nome"], "sim" if x["assinada"] else "não"] for x in p["entregas"]],
+          [12, 34, 28, 8, 8, 8, 10, 38, 8, 9, 12, 24, 14])
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="garra-epi-{p["hoje"]}.xlsx"'})

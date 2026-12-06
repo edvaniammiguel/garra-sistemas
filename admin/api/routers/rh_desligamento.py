@@ -88,8 +88,9 @@ async def desligamento_previa(cid: str, payload=Depends(verificar_rh)):
     await garantir_rh()
     c = await _colab(cid)
     u = await conferir_travas(c.get("usuario_id"), payload)
+    from routers.rh_epi import epi_a_devolver   # (05/12/2026) EPI e uniforme que estão com a pessoa
     return {"nome": c["nome"], "situacao": c["situacao"], "tem_login": bool(u), "login_ativo": bool(u and u.get("ativo")),
-            "em_aberto": await _em_aberto(c.get("usuario_id"))}
+            "em_aberto": await _em_aberto(c.get("usuario_id")), "epi": await epi_a_devolver(c["id"])}
 
 
 @router.post("/rh/api/colaboradores/{cid}/desligar")
