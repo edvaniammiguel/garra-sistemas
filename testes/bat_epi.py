@@ -187,3 +187,12 @@ def telas():
     igual("R$" in j or "custo" in j.lower() or "valor_" in j, False, "nenhum valor em reais na tela de EPI")
     for arq, cam in (("admin-app.html", ("admin",)), ("mobile.html", ("operacional", "static"))):
         igual("'rh_epi'" in ler(*cam, arq), True, arq + " abre o RH para quem tem rh_epi")
+
+
+@teste("EPI", "primeira abertura: duas chamadas ao mesmo tempo não derrubam a criação das tabelas (erro visto em produção em 05/12)")
+def tabelas_em_paralelo():
+    from concurrent.futures import ThreadPoolExecutor
+    # deixa o servidor "sem saber" que as tabelas existem não é possível daqui; o que se garante é que 8 chamadas juntas respondem todas
+    with ThreadPoolExecutor(8) as ex:
+        res = list(ex.map(lambda _: chamar("admin", "GET", f"{R}/itens")[0], range(8)))
+    igual(res, [200] * 8, "oito chamadas simultâneas")

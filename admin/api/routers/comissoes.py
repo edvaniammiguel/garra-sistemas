@@ -16,7 +16,7 @@ Vale a primeira que servir:
   7. APOIO/COMBINADO → horas lançadas no registro.
   Operador terceiro nunca entra.
 
-Acesso: permissão "RH — Fechamento mensal" (rh_fechamento). (03/12/2026) O Master já vem liberado e pode ser bloqueado
+Acesso: permissão "RH — Fechamento mensal" (rh_fechamento). (05/12/2026) O Master tem sempre, sem bloqueio
 por pessoa; os demais perfis só entram com marcação individual — o padrão de um perfil nunca dá esta permissão.
 O servidor confere em todas as rotas.
 Proteção de dados: valores em reais não vão para o aplicativo do operador; a página de Logs registra quem alterou
@@ -47,44 +47,42 @@ PEND_TXT = {"valor_dia": "Diária em sábado, domingo ou feriado: informar o val
 # ══════════════════════════════════════════════════════════════
 # ACESSO — só por pessoa
 # ══════════════════════════════════════════════════════════════
-_MARCO_MASTER = "rh_fechamento_master_2026_12_03"
+_MARCO_SEM_BLOQUEIO = "master_sem_bloqueio_2026_12_05"
 _MIGROU = False
 
 
 async def _bloqueio_inicial_dos_master():
-    """(03/12/2026) Roda UMA vez, quando a regra muda para "Master já vem liberado".
-    Para a mudança não abrir os valores a quem nunca foi autorizado, todo Master que ainda não tem marcação própria
-    começa BLOQUEADO — menos a conta da sócia-administradora, reconhecida pelo nome "Edvania". Se não houver exatamente
-    uma conta assim, bloqueia todos (ela se libera na tela de Permissões, como era antes). Quem já estava marcado fica."""
+    """(05/12/2026) Decisão da Edvania: "sem bloqueios para Master" — Master tem tudo liberado, sem caixinha para
+    desmarcar; para tirar um módulo de alguém, muda-se o perfil da pessoa (Gestor, por exemplo).
+    Com isso acabou o bloqueio inicial de 03/12 (os outros Master começavam bloqueados no Fechamento mensal).
+    O nome da função ficou por causa de quem a chama (routers/auth.py); o que ela faz agora é o contrário: roda UMA
+    vez e apaga os bloqueios de Master que ficaram gravados nos módulos "só por pessoa", para não sobrar marcação
+    sem efeito. Depois disso não faz mais nada."""
     global _MIGROU
     if _MIGROU:
         return
     await ajard_query("CREATE TABLE IF NOT EXISTS public.marcos_sistema (chave TEXT PRIMARY KEY, em TIMESTAMPTZ NOT NULL DEFAULT now())", fetch="none")
-    novo = await ajard_query("INSERT INTO public.marcos_sistema (chave) VALUES (%s) ON CONFLICT (chave) DO NOTHING RETURNING chave", (_MARCO_MASTER,), fetch="one")
+    novo = await ajard_query("INSERT INTO public.marcos_sistema (chave) VALUES (%s) ON CONFLICT (chave) DO NOTHING RETURNING chave", (_MARCO_SEM_BLOQUEIO,), fetch="one")
     if novo:
-        masters = await ajard_query(
-            """SELECT u.id, u.nome FROM public.usuarios_garra u WHERE lower(u.perfil)='admin'
-               AND NOT EXISTS (SELECT 1 FROM public.permissoes_colaborador p WHERE p.usuario_id=u.id AND p.modulo=%s)""", (MODULO,)) or []
-        donas = [m for m in masters if (m.get("nome") or "").strip().lower().startswith("edvania")]
-        poupar = {str(donas[0]["id"])} if len(donas) == 1 else set()
-        for m in masters:
-            if str(m["id"]) not in poupar:
-                await ajard_query("""INSERT INTO public.permissoes_colaborador (usuario_id, modulo, permitido) VALUES (%s, %s, false)
-                                     ON CONFLICT (usuario_id, modulo) DO NOTHING""", (m["id"], MODULO), fetch="none")
+        from core.permissions import MODULOS_DISPONIVEIS
+        so_pessoa = [m["id"] for m in MODULOS_DISPONIVEIS if m.get("so_pessoa")]
+        await ajard_query("""DELETE FROM public.permissoes_colaborador p USING public.usuarios_garra u
+                              WHERE u.id = p.usuario_id AND lower(u.perfil)='admin' AND p.modulo = ANY(%s)""", (so_pessoa,), fetch="none")
     _MIGROU = True
 
 
 def fechamento_permitido(perfil, marcacao) -> bool:
-    """A regra, num lugar só (o Admin › Permissões usa a mesma). marcacao: True, False ou None (sem marcação).
-    Master: liberado, a não ser que esteja bloqueado para a pessoa. Demais perfis: só com marcação individual."""
+    """A regra dos módulos "só por pessoa", num lugar só (o Admin › Permissões usa a mesma).
+    marcacao: True, False ou None (sem marcação).
+    (05/12/2026) Master: sempre liberado, não há bloqueio por pessoa. Demais perfis: só com marcação individual."""
     if (perfil or "").lower() == "admin":
-        return marcacao is not False
+        return True
     return marcacao is True
 
 
 async def tem_fechamento(payload) -> bool:
-    """(03/12/2026) Master já vem liberado e pode ser bloqueado por pessoa; os demais só entram marcados
-    individualmente — o padrão de um perfil nunca dá esta permissão."""
+    """(05/12/2026) Master sempre entra; os demais só marcados individualmente — o padrão de um perfil nunca dá
+    esta permissão."""
     await _bloqueio_inicial_dos_master()
     u = await ajard_query("SELECT id, perfil FROM public.usuarios_garra WHERE login=%s AND ativo=true",
                           (payload.get("sub", ""),), fetch="one")

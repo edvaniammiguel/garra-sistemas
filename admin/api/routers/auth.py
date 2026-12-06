@@ -631,7 +631,8 @@ async def get_permissoes_usuario(usuario_id: str, payload=Depends(verificar_toke
             perms = {m["id"]: True for m in MODULOS_DISPONIVEIS}
     # (02/12/2026) módulo "só por pessoa" (ex.: RH — Fechamento mensal): vale apenas a marcação individual,
     # nunca o padrão do perfil nem o "Master tem tudo".
-    # (03/12/2026) Master já vem liberado e pode ser bloqueado por pessoa; os demais só com marcação.
+    # (03/12/2026) Master já vem liberado; os demais só com marcação.
+    # (05/12/2026) "Sem bloqueios para Master": no Master não há marcação que bloqueie.
     from routers.comissoes import fechamento_permitido, _bloqueio_inicial_dos_master
     await _bloqueio_inicial_dos_master()
     rows = await ajard_query("SELECT modulo, permitido FROM public.permissoes_colaborador WHERE usuario_id=%s", (usuario_id,))
@@ -653,7 +654,8 @@ async def salvar_permissoes_usuario(usuario_id: str, request: Request, _auth=Dep
     so_pessoa = {m["id"] for m in MODULOS_DISPONIVEIS if m.get("so_pessoa")}   # (02/12/2026) fora do padrão de qualquer perfil
     eh_master = bool(u) and (u["perfil"] or "").lower() == "admin"   # (03/12/2026) no "só por pessoa" o padrão do Master é "sim"; dos demais, "não"
     for modulo, permitido in d.items():
-        if (bool(permitido) == eh_master) if modulo in so_pessoa else (padrao is not None and bool(permitido) == (modulo in padrao)):
+        # (05/12/2026) Master não tem bloqueio: pedido para desmarcar um "só por pessoa" dele não grava nada
+        if (eh_master or not bool(permitido)) if modulo in so_pessoa else (padrao is not None and bool(permitido) == (modulo in padrao)):
             await ajard_query("DELETE FROM public.permissoes_colaborador WHERE usuario_id=%s AND modulo=%s",
                               (usuario_id, modulo), fetch="none")
             continue

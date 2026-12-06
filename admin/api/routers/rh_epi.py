@@ -29,6 +29,7 @@ Toda gravação vai para a página de Logs pelo middleware do sistema (quem, qua
 Tabelas (schema rh): epi_itens, epi_cargo, epi_tamanhos, epi_entregas, epi_entrega_itens.
 Etapa 2 (não programada): Painel de EPI, anexar a folha assinada, itens a devolver no desligamento.
 """
+import asyncio
 from datetime import date as _date
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -76,12 +77,25 @@ async def verificar_epi_rh(payload=Depends(verificar_token)):
 # TABELAS
 # ══════════════════════════════════════════════════════════════
 _OK = False
+_TRAVA = asyncio.Lock()
 
 
 async def garantir_epi():
+    """Cria as tabelas no primeiro uso.
+    (05/12/2026, correção) A aba faz duas chamadas ao mesmo tempo; na primeira vez em produção as duas tentaram criar
+    as tabelas juntas e uma caiu com "duplicate key … pg_class" (erro na tela). Agora uma espera a outra (trava), e
+    o "já existe" que outro processo do servidor possa causar no mesmo instante é tratado como criado."""
     global _OK
     if _OK:
         return
+    async with _TRAVA:
+        if _OK:
+            return
+        await _criar_tabelas()
+        _OK = True
+
+
+async def _criar_tabelas():
     await garantir_rh()
     for sql in (
         """CREATE TABLE IF NOT EXISTS rh.epi_itens (
@@ -132,8 +146,12 @@ async def garantir_epi():
         "CREATE INDEX IF NOT EXISTS epi_entregas_colab ON rh.epi_entregas (colaborador_id, data DESC)",
         "CREATE INDEX IF NOT EXISTS epi_entrega_itens_ent ON rh.epi_entrega_itens (entrega_id)",
     ):
-        await ajard_query(sql, fetch="none")
-    _OK = True
+        try:
+            await ajard_query(sql, fetch="none")
+        except Exception as e:
+            # corrida com outro processo criando o mesmo objeto: o objeto existe, segue; qualquer outro erro sobe
+            if "already exists" not in str(e) and "pg_class_relname_nsp_index" not in str(e) and "pg_type_typname_nsp_index" not in str(e):
+                raise
 
 
 # ══════════════════════════════════════════════════════════════

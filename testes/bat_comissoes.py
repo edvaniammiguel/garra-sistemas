@@ -1,4 +1,4 @@
-# Bateria — RH › COMISSÕES, entrega 1: permissão (Master liberado, bloqueável por pessoa), remuneração e conferência do mês (02/12/2026)
+# Bateria — RH › COMISSÕES, entrega 1: permissão (Master sempre liberado; os demais só por pessoa), remuneração e conferência do mês (02/12/2026)
 # Dados 100% fictícios, num mês distante (03/2031), criados e apagados aqui. Nenhum valor real de salário ou comissão.
 import datetime as dt
 from bat_base import teste, chamar, sql, sql1, status, igual, perto, usuario, TAG
@@ -49,9 +49,9 @@ def _reg(os_id, dia, **campos):
     return sql1(f"insert into operacional.partes_diarias ({', '.join(cols)}) values ({marc}) returning id::text as id", *vals)["id"]
 
 
-@teste("Comissões", "permissão: Master já vem liberado e pode ser bloqueado por pessoa; os demais só marcados; perfil nunca recebe")
+@teste("Comissões", "permissão: Master tem sempre, sem bloqueio por pessoa; os demais só marcados; perfil nunca recebe")
 def permissao_por_pessoa():
-    # (03/12/2026) regra revista a pedido da Edvania: o Master não precisa se marcar; bloqueia-se um Master específico
+    # (05/12/2026) regra da Edvania: "sem bloqueios para Master" — para tirar um módulo de alguém, muda-se o perfil
     adm, op2 = usuario("admin")["id"], usuario("op2")["id"]
     linha = lambda uid: sql1("select permitido from public.permissoes_colaborador where modulo='rh_fechamento' and usuario_id=$1::uuid", uid)
     ficha = lambda uid: status(chamar("admin", "GET", f"/permissoes/usuario/{uid}"), 200, "ficha de permissões")["rh_fechamento"]
@@ -59,22 +59,16 @@ def permissao_por_pessoa():
     try:
         igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], True, "Master sem marcação já entra")
         igual(ficha(adm), True, "ficha do Master mostra liberado")
+        # pedir para desmarcar o Master não grava nada e não bloqueia
+        status(_marcar(False), 200, "pedido para desmarcar o Master")
+        assert linha(adm) is None, "desmarcar um Master não pode gravar bloqueio"
+        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], True, "Master continua entrando")
+        # bloqueio antigo (de 03/12) que tenha ficado gravado não vale mais
+        sql("insert into public.permissoes_colaborador (usuario_id, modulo, permitido) values ($1::uuid, 'rh_fechamento', false)", adm)
+        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], True, "bloqueio antigo gravado não vale para Master")
+        igual(ficha(adm), True, "ficha do Master mostra liberado mesmo com bloqueio antigo")
         status(chamar("admin", "GET", f"{R}/operadores?mes={MES}"), 200, "Master na conferência")
-        # bloquear um Master: fica gravado como bloqueio e todas as rotas recusam
-        status(_marcar(False), 200, "bloquear o Master")
-        igual((linha(adm) or {}).get("permitido"), False, "bloqueio do Master gravado")
-        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], False, "Master bloqueado")
-        igual(ficha(adm), False, "ficha do Master mostra bloqueado")
-        for met, rota, corpo in (("GET", f"{R}/operadores?mes={MES}", None), ("GET", f"{R}/feriados?ano=2031", None),
-                                 ("PUT", f"{R}/dia", {"colaborador_id": "x", "data": "2031-03-03", "valor": 1}),
-                                 ("PUT", f"{R}/registro/00000000-0000-0000-0000-000000000000", {"horas": 1}),
-                                 ("POST", f"{R}/feriados", {"data": "2031-03-03", "descricao": "BAT x"}),
-                                 ("GET", f"{R}/remuneracao/00000000-0000-0000-0000-000000000000", None),
-                                 ("GET", f"{R}/conferencia?colaborador_id=x&mes={MES}", None)):
-            status(chamar("admin", met, rota, corpo), 403, f"Master bloqueado em {met} {rota.split('?')[0]}")
-        status(_marcar(True), 200, "liberar o Master de novo")
-        assert linha(adm) is None, "liberar o Master devia apagar o bloqueio (volta ao padrão), não gravar marcação"
-        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], True, "Master liberado de novo")
+        sql("delete from public.permissoes_colaborador where modulo='rh_fechamento' and usuario_id=$1::uuid", adm)
         # quem não é Master: só com marcação individual
         igual(ficha(op2), False, "operador sem marcação")
         igual(status(chamar("op2", "GET", f"{R}/eu"), 200, "eu do operador")["pode"], False, "operador sem marcação")
@@ -199,9 +193,10 @@ def logs_sem_valores():
         status(chamar("admin", "PUT", f"{R}/dia", {"colaborador_id": EST["col"], "data": EST["D"](14).isoformat(), "valor": "987,65"}), 200, "valor do dia")
         linhas = sql("select row_to_json(l)::text as t from public.log_sistema l where rota like '%/rh/api/comissoes/dia%' order by em desc limit 3")
         assert linhas, "a alteração não apareceu nos Logs"
-        assert not any("987" in x["t"] for x in linhas), "o valor digitado foi parar nos Logs"
-        status(_marcar(False), 200, "bloquear a pessoa")
-        igual(status(chamar("admin", "GET", f"{R}/eu"), 200, "eu")["pode"], False, "bloqueado deixa de entrar")
-        status(chamar("admin", "GET", f"{R}/operadores?mes={MES}"), 403, "bloqueado na conferência")
+        # (05/12/2026) procura o valor inteiro: só "987" batia por acaso com a hora ou o id da linha e o teste falhava sem motivo
+        assert not any(v in x["t"] for x in linhas for v in ("987,65", "987.65", "98765")), "o valor digitado foi parar nos Logs"
+        # (05/12/2026) Master não tem bloqueio; quem não é Master e não está marcado continua fora
+        igual(status(chamar("op2", "GET", f"{R}/eu"), 200, "eu")["pode"], False, "quem não está marcado não entra")
+        status(chamar("op2", "GET", f"{R}/operadores?mes={MES}"), 403, "sem marcação na conferência")
     finally:
         _limpar()
