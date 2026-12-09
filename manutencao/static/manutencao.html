@@ -3625,7 +3625,7 @@ async function pontoHistorico(eqId, pid, cod){
    Catálogo e dados vêm do servidor (/manutencao/api/relatorios). A janela: lista à esquerda por grupo,
    filtros aceitos pelo relatório à direita, grade com totais, 🖨 PDF e ⬇ Excel (xlsx gerado no servidor,
    números como números). xlsExportar() serve também para qualquer lista da tela (Frota · OTs · Materiais). */
-let _relCat = null, _relAtual = null, _relDados = null, _relF = { de: '', ate: '', sistema: '', equipamento_id: '', tipo_trabalho: '', setor: '', familia: '' };
+let _relCat = null, _relAtual = null, _relDados = null, _relF = { de: '', ate: '', sistema: '', equipamento_id: '', tipo_trabalho: '', setor: '', familia: '', busca: '' };
 let _relOpc = {}, _indFavs = [];   // (14/11/2026) agrupar/gráfico por relatório · ⭐ favoritos do usuário
 function _relFmt(v, tipo){
   if (v == null || v === '') return '—';
@@ -3755,6 +3755,7 @@ function indMontarNav(){
 function indRel(nome, deFav, gerar){   // (26/11/2026) favorito, cartão do Painel e link já abrem gerados; clique no menu abre limpo
   _indVista = 'rel'; _relAtual = nome; _indRecente(nome);
   if (!deFav) _indFavAtual = null;
+  if (!deFav && !gerar) _relF.busca = '';   // (09/12/2026) clique no menu abre sem a pesquisa do relatório anterior
   const pane = document.getElementById('ind-pane'); if (!pane) return;
   pane.innerHTML = '<div id="rel-titulo" style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:6px"></div>'
     + '<div id="rel-filtros" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px;padding:8px;background:#fff;border:1px solid #E2E8F0;border-radius:8px"></div>'
@@ -3900,6 +3901,8 @@ function relEscolher(nome, gerar){
   if (f.includes('fornecedor')) h += fld('Fornecedor', '<select id="rf-forn">' + opt((_mntFornList||[]).map(x => ({v: x.id, t: x.nome})), F.fornecedor_id, '— todos —') + '</select>', 200);
   if (f.includes('documento')) h += fld('Documento', '<input id="rf-doc" value="' + _esc(F.documento||'') + '" placeholder="nº NF / cupom">', 120);
   if (f.includes('almox')) h += fld('Almoxarifado', '<select id="rf-almox">' + opt((_almList||[]).map(x => ({v: x.codigo, t: x.codigo + ' — ' + (x.nome||'')})), F.almox, '— todos —') + '</select>', 150);
+  // (09/12/2026) Pesquisar: digita e ficam só as linhas que têm o texto em qualquer coluna (vale para PDF, Excel, favorito e link)
+  h += fld('Pesquisar', '<input id="rf-busca" type="search" maxlength="80" autocomplete="off" value="' + _esc(F.busca||'') + '" placeholder="código, nome, marca…" oninput="relBuscaDigitou()" onkeydown="if(event.key===\'Enter\'){clearTimeout(_relBuscaT);relGerar();}">', 190);
   // (14/11/2026) agrupar por (subtotal por grupo) + gráfico — também no PDF e no Excel
   if ((cfg.agrupaveis || []).length) h += '<span style="border-left:1px solid #CBD5E1;align-self:stretch;margin:0 2px"></span>'
     + fld('Agrupar por', '<select id="rf-agr" onchange="relSeGerado()">' + opt(cfg.agrupaveis.map(a => ({v: a.k, t: a.t})), O.agrupar, '— sem agrupar —') + '</select>', 170);
@@ -3922,6 +3925,9 @@ function relTrocarVisao(v){
   const O = _relOpc[_relAtual] || (_relOpc[_relAtual] = {}); O.visao = v; O.agrupar = ''; O.medida = '';
   relEscolher(_relAtual, _relGerado === _relAtual);
 }
+// (09/12/2026) pesquisa: espera a pessoa parar de digitar e gera de novo (antes do 1º Gerar, só guarda o texto; Enter gera)
+let _relBuscaT = null, _relSeq = 0;
+function relBuscaDigitou(){ clearTimeout(_relBuscaT); _relBuscaT = setTimeout(() => { if (_relGerado === _relAtual) relGerar(true); }, 400); }
 function relGrafTroca(){ if (_relGerado === _relAtual) relGerar(); else _relQuery(); }   // sem dados na tela: só mostra/esconde a "Medida do gráfico"
 function relPeriodo(dias){
   const h = new Date(); let d;
@@ -3934,7 +3940,7 @@ function _relQuery(){
   const anoOk = v => !v || (parseInt(v.slice(0,4),10) >= 2000 && parseInt(v.slice(0,4),10) <= 2100);
   if (!anoOk(g('rf-de')) || !anoOk(g('rf-ate'))) { mostrarToast('⚠️ Data com ano inválido — digite o ano completo', 'warn'); return null; }
   Object.assign(_relF, { de: g('rf-de') || _relF.de, ate: g('rf-ate') || _relF.ate, sistema: g('rf-sis'), equipamento_id: g('rf-eq'), tipo_trabalho: g('rf-tt'), setor: g('rf-setor'), familia: g('rf-fam'),
-                         item: g('rf-item'), fornecedor_id: g('rf-forn'), documento: g('rf-doc'), almox: g('rf-almox') });
+                         item: g('rf-item'), fornecedor_id: g('rf-forn'), documento: g('rf-doc'), almox: g('rf-almox'), busca: g('rf-busca').trim() });
   let cfg = _relCfg(_relAtual) || {filtros: []}; const q = [];
   { const V0 = _relVisao(cfg, _relOpc[_relAtual]); if (V0 && V0.filtros) cfg = Object.assign({}, cfg, { filtros: V0.filtros }); }   // (26/11/2026) filtros da visão que está na tela
   const add = (k, v) => { if (v) q.push(k + '=' + encodeURIComponent(v)); };
@@ -3948,6 +3954,7 @@ function _relQuery(){
   if (cfg.filtros.includes('fornecedor')) add('fornecedor_id', _relF.fornecedor_id);
   if (cfg.filtros.includes('documento')) add('documento', _relF.documento);
   if (cfg.filtros.includes('almox')) add('almox', _relF.almox);
+  add('busca', _relF.busca);   // (09/12/2026) campo Pesquisar — todos os relatórios
   // (14/11/2026) grupo Compras: OCs/cotações/pendências do setor de compras da manutenção
   const grp = ((_relCat && _relCat.grupos) || []).find(g => g.itens.some(i => i.nome === _relAtual));
   if (grp && grp.grupo === 'Compras' && _setorCompras && !cfg.filtros.includes('setor')) add('setor', _setorCompras);
@@ -3958,12 +3965,15 @@ function _relQuery(){
   add('agrupar', O.agrupar); if (O.grafico) { add('grafico', '1'); add('medida', O.medida); }
   return q.join('&');
 }
-async function relGerar(){
+async function relGerar(quieto){
   const q = _relQuery(); if (q === null) return;
   const grade = document.getElementById('rel-grade'); if (!grade) return;
-  grade.innerHTML = '<div class="muted" style="padding:14px">Gerando…</div>';
-  try { _relDados = await mntFetch('/manutencao/api/relatorios/' + _relAtual + (q ? '?' + q : '')); }
-  catch(e){ grade.innerHTML = '<div style="padding:14px;color:#B91C1C">' + _esc(e.message) + '</div>'; return; }
+  if (quieto !== true) grade.innerHTML = '<div class="muted" style="padding:14px">Gerando…</div>';   // digitando na pesquisa: a tabela não pisca
+  const seq = ++_relSeq, nomeRel = _relAtual; let dados;
+  try { dados = await mntFetch('/manutencao/api/relatorios/' + nomeRel + (q ? '?' + q : '')); }
+  catch(e){ if (seq === _relSeq) grade.innerHTML = '<div style="padding:14px;color:#B91C1C">' + _esc(e.message) + '</div>'; return; }
+  if (seq !== _relSeq || nomeRel !== _relAtual) return;   // (09/12/2026) chegou resposta de uma pesquisa já ultrapassada
+  _relDados = dados;
   _relGerado = _relAtual;
   const d = _relDados, cols = d.colunas;
   const num = t => ['int','num','moeda','pct'].includes(t);
@@ -3979,7 +3989,7 @@ async function relGerar(){
     });
   } else corpo = d.linhas.map(linhaHtml).join('');
   grade.innerHTML = (d.grafico ? _relGraficoSVG(d.grafico) : '') + '<table style="font-size:11px"><thead><tr>' + cols.map(c => '<th' + (num(c.tipo) ? ' class="r" style="white-space:nowrap"' : '') + '>' + _esc(c.t) + '</th>').join('') + '</tr></thead><tbody>'
-    + (corpo || '<tr><td colspan="' + cols.length + '" style="padding:14px;color:#64748B">Sem dados para os filtros escolhidos.</td></tr>')
+    + (corpo || '<tr><td colspan="' + cols.length + '" style="padding:14px;color:#64748B">' + (_relF.busca ? 'Nada encontrado para “' + _esc(_relF.busca) + '”.' : 'Sem dados para os filtros escolhidos.') + '</td></tr>')
     + (d.linhas.length && Object.keys(d.totais||{}).length ? '<tr style="background:#FFF7ED;font-weight:700"><td>Total</td>' + cols.slice(1).map(c => '<td class="r mono">' + (c.k in d.totais ? _esc(_relFmt(d.totais[c.k], c.tipo)) : '') + '</td>').join('') + '</tr>' : '')
     + '</tbody></table>';
   const t = document.getElementById('rel-titulo'); if (t) t.innerHTML = '<div><b style="color:#1A2A5E">' + _esc(d.titulo) + '</b> <span class="muted" style="font-size:10px">' + _esc(d.sub) + '</span></div>'
@@ -4020,6 +4030,7 @@ function _relAplicar(nome, p){
   if (_REL_APELIDOS[nome]) { p = Object.assign({ visao: _REL_APELIDOS[nome][1] }, p); nome = _REL_APELIDOS[nome][0]; }
   if (p.rel_dias) { const h = new Date(), d = new Date(h); d.setDate(d.getDate() - parseInt(p.rel_dias, 10)); _relF.de = _isoLocal(d); _relF.ate = _isoLocal(h); }
   ['de','ate','sistema','equipamento_id','tipo_trabalho','setor','familia','item','fornecedor_id','documento','almox'].forEach(k => { if (p[k] !== undefined) _relF[k] = p[k]; });
+  _relF.busca = p.busca || '';   // (09/12/2026) favorito/link sem pesquisa abre sem pesquisa
   _relOpc[nome] = { agrupar: p.agrupar || '', grafico: p.grafico ? '1' : '', medida: p.medida || '', visao: p.visao || '' };
 }
 async function relFavoritar(){

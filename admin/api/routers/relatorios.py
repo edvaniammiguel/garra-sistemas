@@ -1254,6 +1254,36 @@ def _totais(cols, linhas):
     return t
 
 
+# (09/12/2026) campo "Pesquisar" dos Indicadores: fica só a linha que tem TODAS as palavras digitadas, em qualquer
+# coluna, comparando com o texto como aparece na tela (sem diferenciar maiúscula nem acento). Filtra antes de
+# agrupar e somar: tela, PDF, Excel, favorito e link saem iguais.
+def _sem_acento(t):
+    import unicodedata
+    return "".join(ch for ch in unicodedata.normalize("NFD", str(t)) if unicodedata.category(ch) != "Mn").casefold()
+
+
+def _pesquisar(cols, linhas, busca):
+    palavras = _sem_acento(busca).split()
+    if not palavras:
+        return linhas
+    fica = []
+    for l in linhas:
+        partes = []
+        for c in cols:
+            v = l.get(c[0])
+            if v is None or v == "":
+                continue
+            try:
+                partes.append(_br(v, c[2]))
+            except Exception:
+                partes.append(str(v))
+            partes.append(str(v))
+        texto = _sem_acento(" ".join(partes))
+        if all(p in texto for p in palavras):
+            fica.append(l)
+    return fica
+
+
 def _json_val(v):
     if isinstance(v, (_dt, _date)):
         return v.isoformat()
@@ -1513,6 +1543,9 @@ async def relatorio(nome: str, request: Request, _auth=Depends(verificar_manuten
     fn, cols = _fn_cols(cfg, pedida)
     titulo = cfg["titulo"] + (" — " + vis["t"].lower() if vis else "")
     linhas = await fn(F)
+    busca = " ".join((qp.get("busca") or "").split())[:80]     # (09/12/2026) campo "Pesquisar"
+    if busca:
+        linhas = _pesquisar(cols, linhas, busca)
     formato = (qp.get("formato") or "").lower()
     # (14/11/2026) agrupar por / gráfico — iguais na tela, no PDF e no Excel
     chave = (qp.get("agrupar") or "").strip()
@@ -1524,6 +1557,8 @@ async def relatorio(nome: str, request: Request, _auth=Depends(verificar_manuten
     graf = _grafico(cols, linhas, chave, (qp.get("medida") or "").strip()) if qp.get("grafico") in ("1", "true", "sim") else None
     filtros_vis = (vis.get("filtros") if vis else None) or cfg["filtros"]   # (26/11/2026) cada visão diz se tem período
     rot = F.rotulo("periodo" in filtros_vis)
+    if busca:
+        rot += f" · pesquisa '{busca}'"
     if chave:
         rot += " · agrupado por " + next((a["t"] for a in _agrupaveis(cols) if a["k"] == chave), chave)
     if formato == "xlsx":
