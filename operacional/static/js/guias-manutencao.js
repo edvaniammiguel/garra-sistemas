@@ -354,8 +354,6 @@ window.GUIAS_MANUTENCAO = {
         texto: 'Contadores são sempre <b>de hoje</b>. Custos e TOP 10 seguem o período: últimos 12 meses, este ano ou este mês. <b>📄 PDF do painel</b> imprime a tela para levar à reunião.' },
       { alvo: () => [...document.querySelectorAll('#ind-painel b')].find(b => /TOP 10/.test(b.textContent)), titulo: 'TOP 10 e gráficos',
         texto: 'Quem mais custa e quem mais quebra (corretivas), estado da frota, OTs encerradas por mês (corretiva × preventiva) e custo por mês. Cada quadro tem <b>ver relatório</b> com o detalhe.' },
-      { alvo: '#ind-busca', posicao: 'direita', titulo: '🔍 Buscar relatório',
-        texto: 'Digite parte do nome ("fornecedor", "estoque", "preventiva") e a barra mostra só os relatórios que casam.' },
       { alvo: () => [...document.querySelectorAll('#ind-nav .pn-grp')].find(e => /Compras/.test(e.textContent)), posicao: 'direita', titulo: 'Grupos que recolhem',
         antes: () => { try { localStorage.setItem('garra_ind_grp_Compras', '1'); } catch (e) { } indMontarNav(); },
         texto: 'Custos, Trabalhos, Preventivas, Disponibilidade, Mão de obra, Materiais, <b>Compras</b>, Entradas, Utilização e <b>Análises</b> (Análise ABC, Carga de trabalhos). Clique no título para abrir/fechar — o sistema lembra como você deixou. Os 5 últimos abertos ficam em <b>🕘 Recentes</b>.' },

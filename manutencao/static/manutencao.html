@@ -266,7 +266,8 @@ button:disabled, select:disabled, input:disabled, [aria-disabled=true] { cursor:
   <div class="param-wrap">
     <div class="param-nav" style="width:250px;display:flex;flex-direction:column">
       <div style="padding:6px 8px;border-bottom:1px solid #E2E8F0;display:flex;gap:4px">
-        <input id="arv-busca" placeholder="🔍 Procurar…" style="flex:1;font-size:11px;padding:4px 7px;border:1px solid #CBD5E1;border-radius:4px" oninput="renderArvore()">
+        <!-- (10/12/2026) o campo de pesquisa saiu do menu lateral: fica um só, na barra de cima (id arv-busca) -->
+        <span style="flex:1"></span>
         <button class="btn" title="Novo sistema dentro do nó marcado" onclick="sisNovo()">➕</button>
         <button class="btn" title="Atualizar" onclick="carregarSemaforosReais()">↻</button>
       </div>
@@ -289,7 +290,6 @@ button:disabled, select:disabled, input:disabled, [aria-disabled=true] { cursor:
     <button class="btn p" onclick="abrirNovaOT()">＋ Nova OT</button>
     <button class="btn o" onclick="abrirPedidos()">📨 Pedidos <span id="ped-badge"></span></button>
     <button class="btn" onclick="limparFiltroOTs()">↻</button>
-    <input id="ots-busca" placeholder="🔍 OT, equipamento ou descrição…" style="width:200px" oninput="renderOTs()">
     <select id="ots-origem" onchange="renderOTs()" title="Canal onde a OT nasceu" style="width:158px">
       <option value="">Origem: todas</option>
       <option value="desktop">🖥 Desktop (gestão)</option>
@@ -364,7 +364,6 @@ button:disabled, select:disabled, input:disabled, [aria-disabled=true] { cursor:
       <div class="bar" style="background:transparent;border:none;padding:0 0 6px">
         <button class="btn p" id="alm-l-mestre" onclick="almLente('mestre')">🗂 Catálogo de Peças</button>
         <button class="btn" id="alm-l-armazem" onclick="almLente('armazem')">📦 Estoque</button>
-        <input id="alm-busca" placeholder="🔍 Código ou descrição da peça…" style="width:210px" oninput="buscarPecas()">
         <span id="alm-ops" style="display:none;align-items:center;gap:6px">
           <select id="alm-local" style="width:160px;font-size:11px" onchange="almLocalSel(this.value)"></select>
           <label style="font-size:10px;display:flex;align-items:center;gap:4px;color:#475569;cursor:pointer">
@@ -2145,7 +2144,7 @@ const _MW = {
         ['\ud83d\udcce Documentos (todos os objetos e OTs)',"(function(){ showModule('param'); abrirParamPane('docs','fila','Documentos de equipamentos'); })()"],   // (22/10/2026) tela única estava escondida em Parametrizar › Sistema
         ['\u26fd Confer\u00eancia de abastecimentos (toda a frota)',"abConferenciaJanela()"]]]   // (22/10/2026) rotina diária da Bruna: um dia, todos os equipamentos, ✔ conferido
     ],
-    busca:'arv-busca'
+    busca:'arv-busca', buscaFn:'renderArvore()', buscaDica:'código ou descrição'
   },
   ots: {
     rotulo:'OT',
@@ -2167,7 +2166,7 @@ const _MW = {
         ['\ud83e\udd1d Contratos',"contratosJanela()"],
         ['\ud83d\ude9a Guias Transporte',"guiasJanela()"]]]
     ],
-    busca:'ots-busca'
+    busca:'ots-busca', buscaFn:'renderOTs()', buscaDica:'OT, equipamento ou descrição'
   },
   alm: {
     rotulo:'item',
@@ -2185,7 +2184,7 @@ const _MW = {
         {sub:'\ud83d\udcd2 Registros', itens:[['\ud83d\udce5 Entrada',"almMovAbrir('entrada')"],['\ud83d\udce4 Sa\u00edda',"almMovAbrir('saida')"],['\u21c4 Transfer\u00eancia',"almMovAbrir('transferencia')"],['\ud83e\uddee Ajuste de saldo',"almMovAbrir('ajuste')"]]},
         ['\ud83d\udccb Invent\u00e1rio',"inventarioJanela()"]]]
     ],
-    busca:'alm-busca'
+    busca:'alm-busca', buscaFn:'buscarPecas()', buscaDica:'código ou descrição do item'
   }
 };
 
@@ -2209,8 +2208,10 @@ function mwBar(aba){
     // (11/10/2026) Relatórios num lugar só + Excel da lista que está na tela — igual nos três módulos
     + b('\u2b07','Excel',"xlsListaAtual('"+aba+"')")   // (14/11/2026) 📑 Relatórios saiu daqui: tudo em 📊 Indicadores
     + '<span class="sep"></span>'
-    + '<input placeholder="Procurar\u2026" onkeydown="if(event.key===\'Enter\'){mwProcurar(\''+aba+'\',this.value)}">'
-    + '<button class="mwb" onclick="mwProcurar(\''+aba+'\',this.previousElementSibling.value)"><span class="i">\ud83d\udd0d</span>Procurar</button>'
+    // (10/12/2026) UM campo de pesquisa por tela: este é o único (os repetidos do menu lateral e da faixa de filtros saíram).
+    // Filtra enquanto digita; Enter e o botão fazem o mesmo.
+    + '<input id="'+c.busca+'" type="search" autocomplete="off" placeholder="Procurar '+c.buscaDica+'\u2026" title="Procurar: '+c.buscaDica+'" style="width:250px" oninput="'+c.buscaFn+'" onkeydown="if(event.key===\'Enter\'){'+c.buscaFn+'}">'
+    + '<button class="mwb" onclick="'+c.buscaFn+'"><span class="i">\ud83d\udd0d</span>Procurar</button>'
     + '</div>';
 }
 function mwMenu(btn){
@@ -2225,7 +2226,7 @@ function mwProcurar(aba, txt){
   const alvo = document.getElementById(_MW[aba].busca);
   if (!alvo) return;
   alvo.value = txt || '';
-  alvo.dispatchEvent(new Event('input'));
+  alvo.dispatchEvent(new Event('input'));   // o próprio campo da barra chama o filtro da tela
 }
 // (14/09/2026) Seleção múltipla na Frota (Ctrl = alterna, Shift = intervalo) —
 // alimenta o escopo "seleccionados" do diálogo de impressão.
@@ -3693,7 +3694,7 @@ function xlsListaAtual(aba){
 // A antiga janela flutuante "📑 Relatórios" virou a aba Indicadores: barra lateral com grupos que recolhem
 // (estado guardado por computador), busca, recentes e o Painel. relatoriosJanela(nome) continua existindo
 // para os atalhos de contexto e os tours: só leva para a aba já no relatório pedido.
-let _indVista = 'painel', _indBusca = '', _indPainelDados = null;
+let _indVista = 'painel', _indPainelDados = null;
 const _IND_ICO = { 'Custos':'💰', 'Trabalhos':'🔧', 'Preventivas':'📅', 'Disponibilidade':'⏱', 'Mão de obra':'👷', 'Materiais':'📦', 'Compras':'🛒', 'Entradas':'📥', 'Utilização':'🚜', 'Subsistemas':'🛞', 'Análises':'🔎' };
 const _IND_ANALISES = [ { nome: '_abc', titulo: 'Análise ABC (peças)', sub: 'curva ABC do consumo de peças — onde está o dinheiro', fn: 'anABC()' },
                         { nome: '_carga', titulo: 'Carga de trabalhos', sub: 'horas planejadas por semana × capacidade da oficina', fn: 'cargaTrabalhos()' } ];
@@ -3730,26 +3731,22 @@ async function indAbrir(){
 function _indTitulo(nome){ const c = _relCfg(nome); return c ? c.titulo : nome; }
 function indMontarNav(){
   const nav = document.getElementById('ind-nav'); if (!nav || !_relCat) return;
-  const q = (_indBusca || '').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
-  const casa = it => !q || ((it.titulo + ' ' + (it.sub||'')).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().includes(q));
   const item = it => '<div class="pn-item' + (_indVista === 'rel' && it.nome === _relAtual && !_indFavAtual ? ' on' : '') + '" data-n="' + it.nome + '" title="' + _esc(it.sub||'') + '" onclick="' + (it.fn ? it.fn : 'indRel(this.dataset.n)') + '" style="padding-left:22px">' + _esc(it.titulo) + '</div>';
   const grupos = _relCat.grupos.map(g => ({ grupo: g.grupo, itens: g.itens })).concat([{ grupo: 'Análises', itens: _IND_ANALISES }]);
-  let h = '<div class="pn-item' + (_indVista === 'painel' ? ' on' : '') + '" onclick="indPainel()" style="font-weight:700">📈 Painel</div>'
-    + '<div style="padding:6px 8px"><input id="ind-busca" value="' + _esc(_indBusca) + '" placeholder="🔍 buscar relatório…" oninput="_indBusca=this.value;indMontarNav();const b=document.getElementById(\'ind-busca\');b.focus();b.setSelectionRange(b.value.length,b.value.length)" style="width:100%;font-size:11px;padding:4px 6px;border:1px solid #CBD5E1;border-radius:6px"></div>';
-  const favs = (_indFavs || []).filter(f => !q || (f.rotulo + ' ' + _indTitulo(f.relatorio)).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(q));
+  let h = '<div class="pn-item' + (_indVista === 'painel' ? ' on' : '') + '" onclick="indPainel()" style="font-weight:700">📈 Painel</div>';   // (10/12/2026) "buscar relatório" saiu do menu lateral — um campo de pesquisa por tela
+  const favs = _indFavs || [];
   h += '<div class="pn-grp" style="cursor:default">⭐ Favoritos</div>' + (favs.length
     ? favs.map(f => '<div class="pn-item' + (_indVista === 'rel' && _indFavAtual === f.id ? ' on' : '') + '" onclick="indFav(\'' + f.id + '\')" title="' + _esc(_indTitulo(f.relatorio)) + '" style="padding-left:22px;display:flex;justify-content:space-between;gap:6px"><span>' + _esc(f.rotulo) + '</span><span onclick="indFavExcluir(\'' + f.id + '\',event)" title="tirar dos favoritos" style="color:#94A3B8;padding:0 2px">✕</span></div>').join('')
-    : (q ? '' : '<div class="muted" style="padding:2px 10px 6px 22px;font-size:10px">Abra um relatório e clique em ⭐ Favoritar.</div>'));
+    : '<div class="muted" style="padding:2px 10px 6px 22px;font-size:10px">Abra um relatório e clique em ⭐ Favoritar.</div>');
   const rec = _indRecentes().filter(n => _relCfg(n));
-  if (rec.length && !q) h += '<div class="pn-grp" style="cursor:default">🕘 Recentes</div>' + rec.map(n => item({ nome: n, titulo: _indTitulo(n), sub: (_relCfg(n)||{}).sub })).join('');
+  if (rec.length) h += '<div class="pn-grp" style="cursor:default">🕘 Recentes</div>' + rec.map(n => item({ nome: n, titulo: _indTitulo(n), sub: (_relCfg(n)||{}).sub })).join('');
   grupos.forEach(g => {
-    const its = g.itens.filter(casa); if (!its.length) return;
+    const its = g.itens; if (!its.length) return;
     const k = 'garra_ind_grp_' + g.grupo, temAtual = _indVista === 'rel' && its.some(x => x.nome === _relAtual);
-    const aberto = q || temAtual || _indLS(k) === '1';
+    const aberto = temAtual || _indLS(k) === '1';
     h += '<div class="pn-grp" style="cursor:pointer" onclick="_indLS(\'' + k + '\',' + (aberto ? "'0'" : "'1'") + ');indMontarNav()">' + (aberto ? '▾ ' : '▸ ') + (_IND_ICO[g.grupo] || '') + ' ' + _esc(g.grupo) + ' <span class="muted" style="font-weight:400">(' + its.length + ')</span></div>'
       + (aberto ? its.map(item).join('') : '');
   });
-  if (q && !grupos.some(g => g.itens.some(casa))) h += '<div class="muted" style="padding:8px 10px;font-size:11px">Nenhum relatório com "' + _esc(_indBusca) + '".</div>';
   nav.innerHTML = h;
 }
 function indRel(nome, deFav, gerar){   // (26/11/2026) favorito, cartão do Painel e link já abrem gerados; clique no menu abre limpo

@@ -183,3 +183,15 @@ def estilos_repetidos_entre_componentes():
                 if rep:
                     ruins.add(f"{a} e {b} ({', '.join(rep[:6])}) em {_rel(h)}")
     assert not ruins, "; ".join(sorted(ruins))
+
+
+# (10/12/2026) Padrão de tela: UM campo de pesquisa por tela da Manutenção — o da barra de cima.
+# Em 10/12/2026 Frota, Ordens de Trabalho, Materiais e Indicadores tinham dois (um na barra e outro no menu lateral ou na faixa).
+@teste("Estrutura", "telas da Manutenção têm um campo de pesquisa só (nada de campo repetido no menu lateral)")
+def um_campo_de_pesquisa_por_tela():
+    tela = _ler(os.path.join(RAIZ, "manutencao", "static", "manutencao.html"))
+    for campo in ("arv-busca", "ots-busca", "alm-busca"):
+        assert ('id="' + campo + '"') not in tela, "o campo " + campo + " voltou a existir fixo na página, além do campo da barra de cima"
+        assert ("busca:'" + campo + "'") in tela, "a barra de cima deixou de criar o campo " + campo
+    assert "ind-busca" not in tela, "o menu lateral dos Indicadores voltou a ter campo de pesquisa"
+    assert 'id="rf-busca"' in tela, "o relatório dos Indicadores perdeu o campo Pesquisar"
