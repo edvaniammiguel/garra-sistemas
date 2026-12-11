@@ -61,6 +61,31 @@ def entrada_ok():
     perto(_custo(), 26.0, "custo médio ponderado (10×21 + 10×31)")
 
 
+# (11/12/2026) etiqueta emitida a partir de uma entrada leva fornecedor, documento e data de emissão da nota
+@teste("Materiais", "etiqueta emitida de uma entrada sai com fornecedor, número do documento e data de emissão")
+def etiqueta_da_entrada():
+    if not EST.get("lote1"):
+        raise Pular("a entrada do cenário não foi lançada")
+    m = sql1("""select (select nome from public.fornecedores f where f.id=m.fornecedor_id) as forn, to_char(m.data_documento,'DD/MM/YYYY') as emissao
+                from manutencao.movimentacoes m where m.lote::text=$1 limit 1""", EST["lote1"])
+    r = status(chamar("admin", "GET", "/manutencao/api/etiquetas-itens?codigos=" + q(COD + "*2") + "&lote=" + q(EST["lote1"])), 200, "etiquetas da entrada 1")
+    it = [i for i in r if i["codigo"] == COD]
+    assert it, "a etiqueta do item da entrada não veio"
+    ent = it[0].get("entrada")
+    assert ent, "a etiqueta da entrada veio sem os dados da entrada"
+    igual(ent["fornecedor"], m["forn"], "fornecedor na etiqueta")
+    assert ent["documento"].endswith("BAT" + TAG + "A"), "número do documento na etiqueta: " + ent["documento"]
+    igual(ent["emissao"], m["emissao"], "data de emissão na etiqueta")
+    igual(it[0]["qtd"], 2, "quantidade de etiquetas pedida")
+    # cada entrada com o seu documento; etiqueta pedida fora de entrada (Catálogo, Estoque) continua sem esses dados
+    r2 = status(chamar("admin", "GET", "/manutencao/api/etiquetas-itens?codigos=" + q(COD) + "&lote=" + q(EST["lote2"])), 200, "etiquetas da entrada 2")
+    assert [i for i in r2 if i["codigo"] == COD][0]["entrada"]["documento"].endswith("BAT" + TAG + "B"), "a etiqueta da entrada 2 trouxe documento de outra entrada"
+    r3 = status(chamar("admin", "GET", "/manutencao/api/etiquetas-itens?codigos=" + q(COD)), 200, "etiqueta pelo catálogo")
+    igual([i for i in r3 if i["codigo"] == COD][0].get("entrada"), None, "etiqueta fora de entrada não leva fornecedor nem documento")
+    r4 = status(chamar("admin", "GET", "/manutencao/api/etiquetas-itens?codigos=" + q(COD) + "&lote=nao-existe"), 200, "lote que não existe")
+    igual([i for i in r4 if i["codigo"] == COD][0].get("entrada"), None, "lote desconhecido não inventa dados")
+
+
 @teste("Materiais", "saída baixa o saldo pelo custo médio (ignora preço digitado) e não deixa sair mais do que existe")
 def saida():
     mv = lambda corpo: chamar("admin", "POST", "/manutencao/api/estoque/movimentar", corpo)

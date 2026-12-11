@@ -7736,7 +7736,7 @@ async def notas_ot_excel(mes: str = None, fornecedor: str = None, payload=Depend
 # Conteúdo: código Garra · descrição · part number · compatível com (equipamentos das FMPs) · UN · local · QR.
 # Sem saldo, sem custo, sem substituto (mudam; o QR leva à ficha onde isso vive).
 @router.get("/manutencao/api/etiquetas-itens")
-async def etiquetas_itens(codigos: str = None, familia: str = None, almox: str = None, request: Request = None, _auth=Depends(verificar_manutencao)):
+async def etiquetas_itens(codigos: str = None, familia: str = None, almox: str = None, lote: str = None, request: Request = None, _auth=Depends(verificar_manutencao)):
     import json as _json
     await _garantir_peca_cols()
     try:
@@ -7786,6 +7786,21 @@ async def etiquetas_itens(codigos: str = None, familia: str = None, almox: str =
                      WHERE e.peca_id=p.id AND a.ativo=true) AS locais
             FROM manutencao.pecas p WHERE {' AND '.join(cond)} ORDER BY p.codigo LIMIT 300""", tuple(params)) or []
     classes = {r["codigo"]: r["nome"] for r in (await ajard_query("SELECT codigo, nome FROM manutencao.classes_materiais") or [])}
+    # (11/12/2026) etiqueta emitida a partir de uma ENTRADA: sai também o fornecedor, o documento e a data de emissão da nota.
+    # O servidor busca na própria entrada (pelo lote) — a tela só informa de qual entrada é; cada peça leva os dados da SUA linha.
+    da_entrada = {}
+    if (lote or "").strip():
+        for m in (await ajard_query(
+            """SELECT p.codigo AS peca, m.documento_tipo, m.documento_numero, m.data_documento,
+                      (SELECT td.nome FROM manutencao.tipos_documento td WHERE td.codigo = m.documento_tipo) AS documento_tipo_nome,
+                      (SELECT f.nome FROM public.fornecedores f WHERE f.id = m.fornecedor_id) AS fornecedor
+               FROM manutencao.movimentacoes m JOIN manutencao.pecas p ON p.id = m.peca_id
+               WHERE m.tipo = 'entrada'
+                 AND COALESCE(m.lote::text, COALESCE(m.documento_numero,'') || '|' || (m.criado_em AT TIME ZONE 'America/Sao_Paulo')::date::text) = %s
+               ORDER BY m.criado_em""", (lote.strip(),)) or []):
+            tipo_doc = m["documento_tipo_nome"] or {"nf": "NF", "notinha": "Notinha", "aplicacao_direta": "Aplic. direta"}.get(m["documento_tipo"] or "", m["documento_tipo"] or "Doc.")
+            da_entrada[m["peca"]] = {"fornecedor": m["fornecedor"] or "", "documento": (tipo_doc + " " + (m["documento_numero"] or "s/ nº")).strip(),
+                                     "emissao": m["data_documento"].strftime("%d/%m/%Y") if m["data_documento"] else ""}
     # compatibilidade: equipamentos cujas FMPs preveem o item
     pl = await ajard_query(
         """SELECT eq.codigo AS equipamento, p.pecas FROM manutencao.planos p
@@ -7826,7 +7841,8 @@ async def etiquetas_itens(codigos: str = None, familia: str = None, almox: str =
                     "classe": r.get("classe") or "", "classe_nome": classes.get(r.get("classe") or "", ""),
                     "familia_codigo": r["familia_codigo"] or "", "familia": fam_txt,
                     "compativel": eqs, "aplicacao": aplic, "locais": r["locais"] or "", "qr_svg": qr,
-                    "qtd": qtds.get(r["codigo"], 1), "existencia": int(float(r["existencia"] or 0))})
+                    "qtd": qtds.get(r["codigo"], 1), "existencia": int(float(r["existencia"] or 0)),
+                    "entrada": da_entrada.get(r["codigo"])})
     return out
 
 
@@ -7853,6 +7869,9 @@ async def pagina_etiquetas():
 .et .lin{font-size:8pt;color:#334155;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .et .lin b{color:#0F172A}
 .et .lin.vz{color:#A0AEC0}.et .lin.vz b{color:#A0AEC0;font-weight:400}
+/* (11/12/2026) etiqueta emitida de uma entrada: fornecedor + documento e emissão (duas linhas curtas acima do rodapé) */
+.et .ent{font-size:7.5pt;color:#334155;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.et .ent b{color:#0F172A}
 .et .rod{display:flex;justify-content:space-between;align-items:baseline;margin-top:auto;font-size:8.5pt;padding-top:2px;border-top:1px solid #E2E8F0}
 .et .loc{font-weight:900;color:#F97316;font-size:11pt}
 .et .loc.vz{color:#A0AEC0;font-weight:400;font-size:8.5pt}
@@ -7905,6 +7924,7 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
         +'<div class="cod">'+esc(it.codigo)+'</div><div class="desc">'+esc(it.descricao||'—')+'</div>'
         +'<div class="pn'+(pn?'':' vz')+'"><small>P/N</small>'+(pn?esc(pn):'—')+'</div>'
         +'<div class="'+cls(cmp.length)+'">Compatível: '+v(cmp.join(' · '))+'</div>'
+        +(it.entrada ? '<div class="ent">Forn.: <b>'+esc(it.entrada.fornecedor||'—')+'</b></div><div class="ent"><b>'+esc(it.entrada.documento)+'</b>'+(it.entrada.emissao?' · emissão <b>'+esc(it.entrada.emissao)+'</b>':'')+'</div>' : '')
         +'<div class="rod"><span class="loc'+(it.locais?'':' vz')+'">'+(it.locais?esc(it.locais):'Local: —')+'</span><span>UN: <b>'+esc(it.unidade)+'</b></span></div></div>'
         +'<div class="q">'+(it.qr_svg||'<div style="font-size:7pt;color:#94A3B8">QR indisponível</div>')+'<small>'+esc(it.codigo)+'</small></div></div>';
     }).join('')+'</div>';

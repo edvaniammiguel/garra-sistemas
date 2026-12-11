@@ -7223,7 +7223,7 @@ async function almVistaMov(){
       const codsDoc = gp.itens.map(x => x.peca_codigo).filter((v,i,a) => v && a.indexOf(v) === i).join(',');
       // abre a MESMA janela do fim da entrada: uma etiqueta por unidade que entrou (ajustável), ou 1 por item
       const qtdDoc = {}; gp.itens.forEach(x => { if (x.peca_codigo) qtdDoc[x.peca_codigo] = (qtdDoc[x.peca_codigo] || 0) + (parseFloat(x.quantidade) || 0); });
-      const btEtq = (m.tipo === 'entrada' && !estornada && codsDoc) ? '<button class="btn" style="font-size:10px;padding:1px 8px;margin-right:4px" title="Imprimir as etiquetas dos item(ns) desta entrada — uma por unidade que entrou (dá para ajustar)" data-q="'+_esc(JSON.stringify(qtdDoc))+'" data-d="'+_esc(rot)+'" data-a="'+_esc(m.destino||'')+'" onclick="event.stopPropagation();movEtiquetas(this)">🏷 Etiquetas</button>' : '';
+      const btEtq = (m.tipo === 'entrada' && !estornada && codsDoc) ? '<button class="btn" style="font-size:10px;padding:1px 8px;margin-right:4px" title="Imprimir as etiquetas dos item(ns) desta entrada — uma por unidade que entrou (dá para ajustar)" data-q="'+_esc(JSON.stringify(qtdDoc))+'" data-d="'+_esc(rot)+'" data-a="'+_esc(m.destino||'')+'" data-l="'+_esc(m.lote_chave||'')+'" onclick="event.stopPropagation();movEtiquetas(this)">🏷 Etiquetas</button>' : '';
       const acao = m.tipo === 'entrada' ? (estornada ? '<span class="chip em" style="font-size:9px">↩ estornada</span>'
         : btEtq + '<button class="btn" style="font-size:10px;padding:1px 8px" data-l="'+_esc(m.lote_chave)+'" data-d="'+_esc(m.documento_numero||'')+'" onclick="event.stopPropagation();entradaEstornar(this.dataset.l,this.dataset.d)">↩ Estornar</button>') : '';
       return '<tr style="cursor:pointer;background:#F8FAFC" onclick="movToggle(\'mvg'+gi+'\',this)">'
@@ -7492,13 +7492,14 @@ function entradaPosFechar(r){
     + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">'
     + '<button class="btn" onclick="document.getElementById(\'ent-pos\').style.display=\'none\'">Agora não</button>'
     + '<button class="btn p" id="ent-pos-ok" onclick="entradaPosOK()">🏷 Imprimir etiquetas</button></div></div>';
+  b.dataset.lote = r.lote || '';   // (11/12/2026) de qual entrada são as etiquetas: o servidor põe fornecedor, documento e emissão
   b.style.display = 'flex';
 }
 // (16/11/2026) 🏷 Etiquetas no extrato: reimprime as etiquetas de uma entrada já concluída, com a quantidade que entrou
 function movEtiquetas(bt){
   let q = {}; try { q = JSON.parse(bt.dataset.q || '{}'); } catch(e){}
   const quantidades = {}; Object.keys(q).forEach(c => { quantidades[c] = Math.max(1, Math.ceil(q[c])); });   // 2,5 kg → 3 etiquetas (ajustável)
-  entradaPosFechar({ codigos: Object.keys(q), quantidades, documento: bt.dataset.d || '', destino: bt.dataset.a || '', reimpressao: true });
+  entradaPosFechar({ codigos: Object.keys(q), quantidades, documento: bt.dataset.d || '', destino: bt.dataset.a || '', lote: bt.dataset.l || '', reimpressao: true });
 }
 function entradaPosOK(){
   const b = document.getElementById('ent-pos'); if (!b) return;
@@ -7506,7 +7507,7 @@ function entradaPosOK(){
     .map(row => { const n = Math.max(1, parseInt(row.querySelector('.etq-n').value || '1', 10)); return row.querySelector('.etq').value + (n > 1 ? '*' + n : ''); });
   b.style.display = 'none';
   if (!cods.length){ mostrarToast('Nenhum item marcado', 'warn'); return; }
-  window.open('/manutencao/etiquetas?codigos='+encodeURIComponent(cods.join(',')), '_blank');
+  window.open('/manutencao/etiquetas?codigos='+encodeURIComponent(cods.join(','))+(b.dataset.lote ? '&lote='+encodeURIComponent(b.dataset.lote) : ''), '_blank');
 }
 function almMovAbrir(tipo){
   const NOMES = { entrada:'📥 Entrada de peça', saida:'📤 Saída de peça', transferencia:'⇄ Transferência entre almoxarifados', ajuste:'🧮 Ajuste de saldo (contagem física)' };
