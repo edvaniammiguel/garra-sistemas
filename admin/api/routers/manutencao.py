@@ -4076,59 +4076,12 @@ async def recebimentos_listar(status: str = "pendente", _auth=Depends(verificar_
 
 @router.post("/manutencao/api/recebimentos/{rid}/conferir")
 async def recebimento_conferir(rid: str, request: Request, payload=Depends(verificar_manutencao)):
-    """Conferência física: o saldo sobe AGORA, pela mesma entrada por
-    documento (custo médio ponderado, NF, oc_numero, fornecedor). Quantidade
-    conferida pode ser menor (falta na caixa) — a diferença fica na trilha."""
-    await _garantir_recebimentos()
-    d = await request.json()
-    r = await ajard_query("SELECT r.*, p.codigo FROM manutencao.entradas_pendentes r JOIN manutencao.pecas p ON p.id=r.peca_id WHERE r.id=%s", (rid,), fetch="one")
-    if not r:
-        raise HTTPException(status_code=404, detail="Recebimento não encontrado")
-    if r["status"] != "pendente":
-        raise HTTPException(status_code=400, detail=f"Recebimento já {r['status']}")
-    qtd = _mo_num(d.get("quantidade")) if d.get("quantidade") not in (None, "") else float(r["quantidade"])
-    if not qtd or qtd <= 0:
-        raise HTTPException(status_code=400, detail="Quantidade conferida deve ser positiva")
-    alm = (d.get("almox") or r.get("almoxarifado_codigo") or "").strip()
-    if not alm:
-        a = await ajard_query("SELECT codigo FROM manutencao.almoxarifados WHERE ativo=true ORDER BY codigo LIMIT 1", fetch="one")
-        alm = a["codigo"] if a else ""
-    obs = (d.get("observacao") or "").strip()
-    corpo = {"documento_tipo": "nf", "documento_numero": r.get("nf_numero") or r.get("oc_numero") or "OC",
-             "fornecedor_id": str(r["fornecedor_id"]) if r.get("fornecedor_id") else None,
-             "oc_numero": r.get("oc_numero"), "destino": alm,
-             "observacao": ("Conferência do recebimento " + (r.get("oc_numero") or "") + (" · " + obs if obs else "")).strip(),
-             "itens": [{"peca": r["codigo"], "quantidade": qtd,
-                        "custo_unitario": float(r["custo_unitario"]) if r.get("custo_unitario") is not None else None}]}
-    res = await _entrada_core(corpo, payload)
-    uid = await _usuario_id(payload)
-    await ajard_query(
-        """UPDATE manutencao.entradas_pendentes SET status='conferida', quantidade_conferida=%s, almoxarifado_codigo=%s,
-           observacao=%s, conferido_por=%s, conferido_em=now() WHERE id=%s""",
-        (qtd, alm, obs or None, uid, rid), fetch="none")
-    if r.get("ot_id"):
-        await ajard_query(
-            """INSERT INTO manutencao.ot_historico (ot_id, status_de, status_para, observacao, usuario_id)
-               SELECT id, status, status, %s, %s FROM manutencao.ot WHERE id=%s""",
-            (f"📦 Peça {r['codigo']} conferida no almoxarifado {alm} ({qtd:g}) — OC {r.get('oc_numero') or ''}", uid, r["ot_id"]), fetch="none")
-    # (22/10/2026) OT parada esperando esta peça → devolve o aviso para a tela oferecer "retomar"
-    ot_ag = None
-    if r.get("ot_id"):
-        oa = await ajard_query("SELECT id, numero, status FROM manutencao.ot WHERE id=%s", (r["ot_id"],), fetch="one")
-        if oa and oa["status"] == "aguardando_peca":
-            ot_ag = {"id": str(oa["id"]), "numero": oa["numero"]}
-            resp = await ajard_query("SELECT responsavel_id FROM manutencao.ot WHERE id=%s", (oa["id"],), fetch="one")
-            tit, txt, lnk = f"📦 Peça da {oa['numero']} chegou", f"{r['codigo']} conferida ({qtd:g}) — OT em espera pode retomar", f"/manutencao/mobile?ot={oa['id']}"
-            await _notificar("peca_chegou", tit, txt, lnk, excluir=[uid])
-            if resp and resp.get("responsavel_id"):
-                await _notificar("peca_chegou", tit, txt, f"/manutencao/pedido?ot={oa['id']}", apenas=[resp["responsavel_id"]], excluir=[uid])
-    # (11/11/2026) a referência nasce da compra: fornecedor + preço pago viram referência da peça
-    try:
-        await _aprender_referencia(r.get("codigo"), r.get("fornecedor_id"),
-                                   float(r["custo_unitario"]) if r.get("custo_unitario") is not None else None)
-    except Exception as e:
-        print(f"[referencia] {e}")
-    return {"ok": True, "entrada": res, "diferenca": round(qtd - float(r["quantidade"]), 3), "ot_aguardando": ot_ag}
+    """(11/12/2026) A conferência do recebimento NÃO lança mais estoque. Decisão da Edvania: a ordem de compra
+    é o apoio para conferir o que chegou; a entrada no estoque é só pela Entrada por documento (uma porta só).
+    Antes havia duas portas e quem lançava a nota e depois conferia a OC duplicava o saldo. A rota fica para
+    que uma tela antiga, ainda aberta, receba a orientação em vez de um erro sem explicação."""
+    raise HTTPException(status_code=400, detail="A conferência não lança mais estoque. Use Materiais › Receber › Dar entrada: "
+                        "a Entrada por documento puxa os itens da OC, compara com a nota e baixa a pendência sozinha.")
 
 
 @router.post("/manutencao/api/recebimentos/{rid}/rejeitar")
@@ -5958,25 +5911,253 @@ async def estornar_entrada(request: Request, payload=Depends(verificar_manutenca
 
 @router.post("/manutencao/api/entradas")
 async def entrada_documento(request: Request, payload=Depends(verificar_manutencao)):
-    """Rota HTTP da entrada por documento — o trabalho vive em _entrada_core
-    (reutilizado pela conferência de recebimento de OC)."""
+    """Rota HTTP da entrada por documento — o trabalho vive em _entrada_core.
+    (11/12/2026) É a ÚNICA porta de entrada no estoque. Com OC informada, a OC vira a lista de conferência:
+    depois de lançar, compara nota × OC, baixa o que estava "chegou, falta a nota" e marca a OC como recebida."""
     d = await request.json()
-    if (d.get("oc_numero") or "").strip():
-        # (01/09/2026) entrada manual com OC: se a OC existe no Compras, a entrada
-        # vem pela conferência do recebimento — avisa antes de duplicar saldo
-        oc = await _oc_por_numero((d.get("oc_numero") or "").strip())
-        if oc and not d.get("forcar"):
-            raise HTTPException(status_code=409, detail=f"A OC {oc['numero']} existe no Compras ({oc['status']}) — "
-                                "o saldo entra pela conferência do recebimento (Materiais ▸ Recebimentos a conferir). "
-                                "Para lançar mesmo assim, confirme na tela.")
-    return await _entrada_core(d, payload)
+    oc = None
+    oc_txt = (d.get("oc_numero") or "").strip()
+    if oc_txt:
+        oc = await _oc_por_numero(oc_txt)
+        if oc and oc["status"] in ("cancelada", "rejeitada"):
+            raise HTTPException(status_code=400, detail=f"A OC {oc['numero']} está {oc['status']} — confira o número da OC")
+        if oc:
+            d["oc_numero"] = oc["numero"]
+    destino_estoque = (d.get("destino_tipo") or "almox") != "ot"
+    if destino_estoque and not d.get("confirmar_repetida"):
+        rep = await _nota_repetida(d.get("documento_numero"), d.get("fornecedor_id"))
+        if rep:
+            raise HTTPException(status_code=409, detail=_nota_repetida_texto(rep) + " Para lançar mesmo assim, confirme na tela.")
+    res = await _entrada_core(d, payload)
+    if oc:
+        try:
+            res["oc_conferencia"] = await _oc_conferir_entrada(oc, d, res, payload)
+        except Exception as e:
+            # a entrada JÁ está no estoque: a falha na conferência não pode parecer que a nota não entrou
+            print(f"[entrada×OC] {oc['numero']}: {e}")
+            res["oc_conferencia"] = {"oc": oc["numero"], "erro": "A nota entrou no estoque, mas a conferência com a OC não pôde ser gravada. Avise o suporte."}
+    elif oc_txt:
+        res["oc_nao_encontrada"] = oc_txt
+    return res
 
 
 async def _oc_por_numero(numero):
+    """Acha a OC pelo número completo (OC-2026-0110) ou só pelo final (110) — a mais recente com esse final."""
+    numero = (numero or "").strip()
+    if not numero:
+        return None
     try:
-        return await ajard_query("SELECT id, numero, status FROM compras.ordens_compra WHERE numero=%s AND ativo=true", (numero,), fetch="one")
+        oc = await ajard_query("SELECT id, numero, status, ot_id, fornecedor_id FROM compras.ordens_compra WHERE upper(numero)=upper(%s) AND ativo=true", (numero,), fetch="one")
+        if not oc and numero.isdigit():
+            oc = await ajard_query(
+                """SELECT id, numero, status, ot_id, fornecedor_id FROM compras.ordens_compra
+                   WHERE ativo=true AND numero ~ %s ORDER BY criado_em DESC LIMIT 1""", ("-0*" + str(int(numero)) + "$",), fetch="one")
+        return oc
     except Exception:
         return None
+
+
+# ── (11/12/2026) NOTA REPETIDA: mesma nota do mesmo fornecedor já lançada no estoque ─────────────────
+async def _nota_repetida(documento_numero, fornecedor_id):
+    num, forn = (documento_numero or "").strip(), str(fornecedor_id or "").strip()
+    if not num or not forn:
+        return None
+    return await ajard_query(
+        """SELECT COUNT(*)::int AS itens, COALESCE(SUM(m.quantidade * COALESCE(m.custo_unitario,0)),0) AS total, MIN(m.criado_em) AS quando,
+                  (SELECT u.nome FROM public.usuarios_garra u WHERE u.id = (ARRAY_AGG(m.usuario_id ORDER BY m.criado_em))[1]) AS quem
+           FROM manutencao.movimentacoes m
+           WHERE m.tipo='entrada' AND m.documento_numero=%s AND m.fornecedor_id::text=%s
+             AND m.estornado_em IS NULL AND m.estorno_de IS NULL
+           HAVING COUNT(*) > 0""", (num, forn), fetch="one")
+
+
+def _nota_repetida_texto(rep):
+    quando = rep["quando"]
+    try:
+        from zoneinfo import ZoneInfo
+        quando = quando.astimezone(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y às %H:%M")
+    except Exception:
+        quando = str(quando)[:16]
+    return (f"Esta nota deste fornecedor já foi lançada em {quando}" + (f" por {rep['quem']}" if rep.get("quem") else "")
+            + f" ({rep['itens']} item(ns), R$ {float(rep['total'] or 0):.2f}). Lançar de novo duplica o saldo.")
+
+
+@router.get("/manutencao/api/entradas/repetida")
+async def entrada_repetida(numero: str = "", fornecedor_id: str = "", _auth=Depends(verificar_manutencao)):
+    await garantir_nucleo()
+    try:
+        rep = await _nota_repetida(numero, fornecedor_id)
+    except Exception:
+        rep = None
+    return {"repetida": bool(rep), "aviso": _nota_repetida_texto(rep) if rep else None}
+
+
+# ── (11/12/2026) OC COMO LISTA DE CONFERÊNCIA DA ENTRADA ─────────────────────────────────────────────
+async def _oc_itens_para_conferir(oc):
+    """Itens de peça da OC, somados por peça: pedido, já lançado no estoque (entradas ligadas à OC, não
+    estornadas), marcado como chegado no Compras e ainda sem nota (a conferir) e preço combinado."""
+    await _garantir_recebimentos()
+    itens = await ajard_query(
+        """SELECT i.id, i.peca_id, p.codigo, p.descricao, p.unidade, i.quantidade, COALESCE(i.qtd_recebida,0) AS qtd_recebida, i.valor_unit
+           FROM compras.oc_itens i JOIN manutencao.pecas p ON p.id = i.peca_id
+           WHERE i.oc_id=%s AND i.ativo=true ORDER BY i.ordem""", (oc["id"],)) or []
+    lanc = {str(r["peca_id"]): float(r["q"] or 0) for r in (await ajard_query(
+        """SELECT m.peca_id, SUM(m.quantidade) AS q FROM manutencao.movimentacoes m
+           WHERE m.oc_numero=%s AND m.tipo IN ('entrada','aplicacao_direta') AND m.estornado_em IS NULL AND m.estorno_de IS NULL
+           GROUP BY m.peca_id""", (oc["numero"],)) or [])}
+    pend = {str(r["peca_id"]): float(r["q"] or 0) for r in (await ajard_query(
+        "SELECT peca_id, SUM(quantidade) AS q FROM manutencao.entradas_pendentes WHERE oc_id=%s AND status='pendente' GROUP BY peca_id", (oc["id"],)) or [])}
+    por = {}
+    for i in itens:
+        k = str(i["peca_id"])
+        g = por.setdefault(k, {"peca_id": k, "codigo": i["codigo"], "descricao": i["descricao"], "unidade": i["unidade"] or "UN",
+                               "pedido": 0.0, "preco": float(i["valor_unit"]) if i["valor_unit"] is not None else None, "linhas": []})
+        g["pedido"] += float(i["quantidade"] or 0)
+        g["linhas"].append({"id": i["id"], "falta": max(0.0, float(i["quantidade"] or 0) - float(i["qtd_recebida"] or 0))})
+    for k, g in por.items():
+        g["lancado"] = lanc.get(k, 0.0)
+        g["a_conferir"] = pend.get(k, 0.0)
+        g["falta"] = max(0.0, round(g["pedido"] - g["lancado"], 3))
+    return por
+
+
+@router.get("/manutencao/api/oc-para-entrada")
+async def oc_para_entrada(numero: str, _auth=Depends(verificar_manutencao)):
+    """A Entrada por documento puxa daqui os itens da OC como sugestão (peça, quanto falta entrar, preço combinado)."""
+    oc = await _oc_por_numero(numero)
+    if not oc:
+        return {"existe": False}
+    cab = await ajard_query(
+        """SELECT oc.numero, oc.status, oc.fornecedor_id, oc.nf_numero, oc.almoxarifado_codigo,
+                  COALESCE(f.nome, oc.fornecedor_avulso) AS fornecedor_nome,
+                  (SELECT numero FROM manutencao.ot o WHERE o.id = oc.ot_id) AS ot_numero,
+                  (SELECT COUNT(*)::int FROM compras.oc_itens i WHERE i.oc_id=oc.id AND i.ativo=true AND i.peca_id IS NULL) AS sem_peca
+           FROM compras.ordens_compra oc LEFT JOIN public.fornecedores f ON f.id = oc.fornecedor_id WHERE oc.id=%s""", (oc["id"],), fetch="one")
+    por = await _oc_itens_para_conferir(oc)
+    d = _tab_row(cab)
+    d["existe"] = True
+    d["itens"] = [{k: v for k, v in g.items() if k not in ("linhas", "peca_id")} for g in por.values()]
+    return d
+
+
+async def _oc_conferir_entrada(oc, d, res, payload):
+    """Depois de a nota entrar no estoque: compara nota × OC, baixa o que estava "chegou, falta a nota",
+    marca na OC o que ainda não tinha sido marcado como recebido, grava a trilha e avisa a OT que esperava a peça.
+    Preço diferente do combinado SÓ AVISA e registra (decisão da Edvania, 11/12/2026) — não bloqueia."""
+    from routers import compras as _cp
+    uid = await _usuario_id(payload)
+
+    def _n(v):
+        try:
+            return float(str(v).replace(",", "."))
+        except (TypeError, ValueError):
+            return 0.0
+    nota = {}
+    for it in d.get("itens") or []:
+        cod = (it.get("peca") or "").strip()
+        if not cod:
+            continue
+        g = nota.setdefault(cod, {"qtd": 0.0, "valor": 0.0})
+        g["qtd"] += _n(it.get("quantidade"))
+        g["valor"] += _n(it.get("quantidade")) * _n(it.get("custo_unitario"))
+    por = await _oc_itens_para_conferir(oc)   # já enxerga esta entrada em "lancado"
+    por_cod = {g["codigo"]: g for g in por.values()}
+    linhas, receber, diverg = [], [], []
+    for cod, n in nota.items():
+        g = por_cod.get(cod)
+        preco_nf = round(n["valor"] / n["qtd"], 4) if n["qtd"] else None
+        if not g:
+            ds = await ajard_query("SELECT descricao FROM manutencao.pecas WHERE codigo=%s", (cod,), fetch="one")
+            linhas.append({"codigo": cod, "descricao": (ds or {}).get("descricao"), "pedido": None, "nesta_nota": n["qtd"], "lancado": None,
+                           "falta": None, "preco_oc": None, "preco_nf": preco_nf, "situacao": "fora_da_oc"})
+            diverg.append(f"{cod} não está na OC ({n['qtd']:g})")
+            continue
+        # 1º baixa o que o Compras já tinha marcado como chegado (pendência "falta a nota"); o resto é recebimento novo
+        resto = n["qtd"]
+        if g["a_conferir"] > 0:
+            usar = min(resto, g["a_conferir"])
+            await _baixar_pendencias(oc["id"], g["peca_id"], usar, uid, res.get("documento"))
+            resto -= usar
+        for ln in g["linhas"]:
+            if resto <= 0:
+                break
+            q = min(resto, ln["falta"])
+            if q > 0:
+                receber.append((ln["id"], q))
+                resto -= q
+        excesso = round(g["lancado"] - g["pedido"], 3)
+        sit = "ok" if abs(excesso) < 0.001 else ("a_mais" if excesso > 0 else "a_menos")
+        preco_dif = g["preco"] is not None and preco_nf is not None and abs(preco_nf - g["preco"]) > 0.01
+        linhas.append({"codigo": cod, "descricao": g["descricao"], "pedido": g["pedido"], "nesta_nota": n["qtd"], "lancado": g["lancado"],
+                       "falta": g["falta"], "preco_oc": g["preco"], "preco_nf": preco_nf, "situacao": sit, "preco_diferente": preco_dif})
+        if sit == "a_menos":
+            diverg.append(f"{cod} veio a menos (entrou {g['lancado']:g} de {g['pedido']:g})")
+        elif sit == "a_mais":
+            diverg.append(f"{cod} veio a mais (entrou {g['lancado']:g}, pedido {g['pedido']:g})")
+        if preco_dif:
+            diverg.append(f"{cod} preço R$ {preco_nf:.2f} (OC R$ {g['preco']:.2f})")
+    for g in por.values():
+        if g["codigo"] not in nota and g["falta"] > 0:
+            linhas.append({"codigo": g["codigo"], "descricao": g["descricao"], "pedido": g["pedido"], "nesta_nota": 0, "lancado": g["lancado"],
+                           "falta": g["falta"], "preco_oc": g["preco"], "preco_nf": None, "situacao": "nao_veio"})
+            diverg.append(f"{g['codigo']} não veio nesta nota (faltam {g['falta']:g})")
+    n_ok = sum(1 for l in linhas if l["situacao"] == "ok" and not l.get("preco_diferente"))
+    resumo = (f"Nota {res.get('documento') or ''} lançada em Materiais (R$ {float(res.get('total') or 0):.2f}) e conferida com a OC: "
+              f"{n_ok} item(ns) conforme o pedido" + ("; divergências: " + "; ".join(diverg) if diverg else "; sem divergência"))[:1900]
+    rec = await _cp.receber_pela_entrada(oc["id"], receber, (d.get("documento_numero") or "").strip() or None, uid, resumo) or {}
+    # a OT que esperava a peça fica sabendo; a referência de preço da peça passa a ser o preço PAGO na nota
+    ot_ag = None
+    if oc.get("ot_id"):
+        try:
+            oa = await ajard_query("SELECT id, numero, status, responsavel_id FROM manutencao.ot WHERE id=%s", (oc["ot_id"],), fetch="one")
+            if oa:
+                await ajard_query(
+                    """INSERT INTO manutencao.ot_historico (ot_id, status_de, status_para, observacao, usuario_id) VALUES (%s,%s,%s,%s,%s)""",
+                    (oa["id"], oa["status"], oa["status"], f"📦 Peças da OC {oc['numero']} entraram no estoque — nota {res.get('documento') or ''}: " + ", ".join(nota.keys())[:300], uid), fetch="none")
+                if oa["status"] == "aguardando_peca":
+                    ot_ag = {"id": str(oa["id"]), "numero": oa["numero"]}
+                    tit, txt = f"📦 Peça da {oa['numero']} chegou", f"OC {oc['numero']} lançada no estoque — OT em espera pode retomar"
+                    await _notificar("peca_chegou", tit, txt, f"/manutencao/mobile?ot={oa['id']}", excluir=[uid])
+                    if oa.get("responsavel_id"):
+                        await _notificar("peca_chegou", tit, txt, f"/manutencao/pedido?ot={oa['id']}", apenas=[oa["responsavel_id"]], excluir=[uid])
+        except Exception as e:
+            print(f"[entrada×OC·OT] {e}")
+    if d.get("fornecedor_id"):
+        for l in linhas:
+            if l.get("preco_nf") and l["nesta_nota"]:
+                try:
+                    await _aprender_referencia(l["codigo"], d.get("fornecedor_id"), l["preco_nf"])
+                except Exception as e:
+                    print(f"[referencia] {e}")
+    return {"oc": oc["numero"], "status": rec.get("status") or oc["status"], "status_antes": rec.get("status_antes") or oc["status"],
+            "linhas": linhas, "divergencias": len(diverg), "ot_aguardando": ot_ag}
+
+
+async def _baixar_pendencias(oc_id, peca_id, quantidade, uid, documento):
+    """Dá baixa em "chegou, falta a nota" até a quantidade lançada. Nota menor que a pendência: a linha é
+    partida — a parte lançada fica 'conferida' e o resto continua pendente."""
+    rows = await ajard_query(
+        "SELECT * FROM manutencao.entradas_pendentes WHERE oc_id=%s AND peca_id=%s AND status='pendente' ORDER BY criado_em", (oc_id, peca_id)) or []
+    obs = f"Baixada pela entrada {documento or ''}".strip()
+    for r in rows:
+        if quantidade <= 0:
+            break
+        q = float(r["quantidade"] or 0)
+        if quantidade >= q - 0.0005:
+            await ajard_query(
+                """UPDATE manutencao.entradas_pendentes SET status='conferida', quantidade_conferida=%s, observacao=%s, conferido_por=%s, conferido_em=now()
+                   WHERE id=%s""", (q, obs, uid, r["id"]), fetch="none")
+            quantidade -= q
+        else:
+            await ajard_query("UPDATE manutencao.entradas_pendentes SET quantidade = quantidade - %s WHERE id=%s", (quantidade, r["id"]), fetch="none")
+            await ajard_query(
+                """INSERT INTO manutencao.entradas_pendentes
+                     (oc_id, oc_numero, oc_item_id, peca_id, quantidade, custo_unitario, almoxarifado_codigo, nf_numero, fornecedor_id, ot_id,
+                      status, quantidade_conferida, observacao, conferido_por, conferido_em, criado_em)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'conferida',%s,%s,%s,now(),%s)""",
+                (r["oc_id"], r["oc_numero"], r["oc_item_id"], r["peca_id"], quantidade, r["custo_unitario"], r["almoxarifado_codigo"], r["nf_numero"],
+                 r["fornecedor_id"], r["ot_id"], quantidade, obs, uid, r["criado_em"]), fetch="none")
+            quantidade = 0
 
 
 async def _entrada_core(d, payload):
@@ -6100,6 +6281,21 @@ async def _entrada_core(d, payload):
     rateio_acum, n_itens = 0.0, len(itens)
     import uuid as _uuid
     lote = str(_uuid.uuid4())
+
+    # (11/12/2026) CONFERE TODOS OS ITENS ANTES DE GRAVAR QUALQUER UM. Antes, a recusa de um item do meio da nota
+    # (peça fora do Catálogo, quantidade inválida) acontecia DEPOIS de os itens anteriores já terem entrado no
+    # estoque: a tela mostrava o erro, a pessoa tentava de novo e os primeiros itens entravam outra vez a cada
+    # tentativa (NF 262410 em 11/12/2026: 10 itens lançados 5 vezes antes da entrada completa).
+    for it in itens:
+        cod = (it.get("peca") or "").strip()
+        if (_num(it.get("quantidade")) or 0) <= 0:
+            raise HTTPException(status_code=400, detail=f"Quantidade inválida em {cod} — nada foi lançado")
+        existe = await ajard_query("SELECT 1 AS x FROM manutencao.pecas WHERE codigo=%s", (cod,), fetch="one")
+        if not existe:
+            if doc_tipo != "aplicacao_direta":
+                raise HTTPException(status_code=400, detail=f"Peça {cod} não está no Catálogo — cadastre pelo ➕ da lista de sugestões (cadastro completo) e lance a entrada em seguida. Nada foi lançado.")
+            if not (it.get("descricao") or "").strip():
+                raise HTTPException(status_code=404, detail=f"Peça {cod} não cadastrada — informe a descrição para cadastrar na hora. Nada foi lançado.")
 
     lancados, total_doc = [], 0.0
     for idx, it in enumerate(itens):

@@ -6770,7 +6770,7 @@ function almArvToggle(raiz){ _almArvAberta[raiz] = !_almArvAberta[raiz]; montarN
 let _almClasseSel = '';
 let _almRecebN = 0, _almRecebT = 0;
 async function _almRecebPend(){
-  // (12/11/2026) badge do 📦 Receber: entradas aguardando conferência (cache 60 s)
+  // (12/11/2026) badge do 📦 Receber: peças de OC que chegaram e ainda não tiveram a nota lançada (cache 60 s)
   if (Date.now() - _almRecebT < 60000) return _almRecebN;
   try { const r = await mntFetch('/manutencao/api/recebimentos?status=pendente'); _almRecebN = Array.isArray(r) ? r.length : 0; } catch(e){ _almRecebN = 0; }
   _almRecebT = Date.now(); return _almRecebN;
@@ -6845,7 +6845,7 @@ async function montarNavAlm(){
       + '</div>'
       + grp('compras', '🛒 Compras', true)
       + '<div class="pn-item" onclick="_almAcaoOn=null;almIrComprar()" title="Abre o Estoque: marque as peças e use os botões 🛒 Comprar / 📋 Cotar da tela">🛒 Comprar / cotar peças</div>'
-      + acao('📦 Receber' + (_almRecebN ? ' <span class="chip nr">'+_almRecebN+'</span>' : ''), "()=>recebimentosJanela()", 'Conferir o que o Compras registrou como recebido — é aqui que o saldo sobe')
+      + acao('📦 Receber' + (_almRecebN ? ' <span class="chip nr">'+_almRecebN+'</span>' : ''), "()=>recebimentosJanela()", 'O que chegou e ainda falta lançar a nota — Dar entrada abre a nota com os itens da OC')
       + acao('↗ Abrir módulo Compras', "()=>window.open(comprasUrl(''),'_blank')", 'Aprovar, alçadas, relatórios — abre o Compras em outra aba')
       + '</div>'
       + grp('consulta', '👁 Consulta', true)
@@ -6930,7 +6930,7 @@ async function almVistaNec(){
   const th = document.getElementById('alm-thead');
   if (th) th.innerHTML = '<th style="width:26px"><input type="checkbox" title="marcar todas as peças em falta" onchange="necMarcarTodos(this.checked)"></th>'
     + '<th style="width:96px">Peça</th><th>Descrição</th><th class="r" style="width:60px">Precisa</th><th class="r" style="width:76px" title="o que sobra no estoque para esta OT (a OT mais urgente consome primeiro)">Disponível</th>'
-    + '<th class="r" style="width:76px" title="em OC aberta ou chegou e aguarda conferência">Em pedido</th><th class="r" style="width:64px">Faltante</th><th class="r" style="width:84px">Últ. preço</th><th class="r" style="width:96px">R$ estimado</th>';
+    + '<th class="r" style="width:76px" title="em OC aberta ou chegou e aguarda a nota">Em pedido</th><th class="r" style="width:64px">Faltante</th><th class="r" style="width:84px">Últ. preço</th><th class="r" style="width:96px">R$ estimado</th>';
   const tb = document.getElementById('alm-tbody'); if (!tb) return;
   let fb = document.getElementById('nec-filtros');
   if (!fb) {
@@ -7028,7 +7028,7 @@ const _PED_ESTAGIOS = [
   ['solicitada',       '⏳ Aguardando aprovação',      '#B45309'],
   ['aprovada',         '✅ Aprovada — a enviar',       '#1D4ED8'],
   ['enviada',          '🚚 A caminho',                 '#1D4ED8'],
-  ['recebida_parcial', '📦 Chegou parte — a conferir', '#7C3AED'],
+  ['recebida_parcial', '📦 Chegou parte', '#7C3AED'],
   ['recebida',         '✔ Recebida',                   '#15803D'],
   ['rejeitada',        '✖ Rejeitada',                  '#B91C1C'],
   ['cancelada',        '✖ Cancelada',                  '#B91C1C'],
@@ -7086,7 +7086,7 @@ async function renderPedidos(){
   const acoes = r => {
     const b = [];
     if (r.status === 'rascunho') b.push('<button class="btn p" style="font-size:10px" onclick="pedidoSolicitar(\''+r.id+'\')" title="Rascunho → aguardando aprovação (se estiver na sua alçada, aprova na hora)">Enviar p/ aprovação</button>');
-    if (r.a_conferir) b.push('<button class="btn p" style="font-size:10px" onclick="almAcaoPorRotulo(\'📦 Receber\');recebimentosJanela()">Conferir '+r.a_conferir+'</button>');
+    if (r.a_conferir) b.push('<button class="btn p" style="font-size:10px" onclick="almAcaoPorRotulo(\'📦 Receber\');recebimentosJanela()">Dar entrada '+r.a_conferir+'</button>');
     b.push('<a class="btn" style="font-size:10px" href="'+comprasUrl('&oc='+encodeURIComponent(r.id))+'" target="_blank" title="abrir no Compras">↗</a>');
     return b.join(' ');
   };
@@ -7299,8 +7299,10 @@ async function entradaAbrir(){
     + '<div class="mfield" style="width:135px">Data da nota<input id="ent-data" type="date" max="'+_isoLocal()+'" title="Data de emissão da nota. A data em que você está lançando é gravada sozinha."></div>'
     + '<div class="mfield" style="flex:1;min-width:150px">Fornecedor<select id="ent-forn"><option value="">— nenhum —</option>'
       + (_mntFornList||[]).map(f=>'<option value="'+f.id+'">'+_esc(f.nome)+'</option>').join('')+'</select></div>'
-    + '<div class="mfield" style="width:90px">OC nº<input id="ent-oc" placeholder="opcional"></div>'
+    // (11/12/2026) a OC é a lista de conferência da nota: informar a OC puxa os itens do pedido e, ao confirmar, compara nota × OC
+    + '<div class="mfield" style="width:120px">OC nº<input id="ent-oc" placeholder="opcional" title="Informe a OC para puxar os itens do pedido e conferir com a nota. Aceita o número inteiro ou só o final (ex.: 110)." onchange="entradaOC()"></div>'
     + '</div>'
+    + '<div id="ent-oc-info" style="font-size:11px;margin:2px 0 0;min-height:0"></div>'
     + '<div style="display:flex;gap:8px;margin-top:4px">'
     // (21/10/2026) um só campo de destino: almoxarifado OU aplicação direta na OT (sem campo "Destino" separado)
     + '<div class="mfield" id="ent-dest-w" style="flex:1">Destino<select id="ent-dest" onchange="entradaTipo()">'
@@ -7452,20 +7454,97 @@ async function entradaOK(){
   } else {
     body.destino = g('ent-dest').value;
   }
-  if (body.oc_numero){
-    try { const ex = await mntFetch('/manutencao/api/oc-existe?numero='+encodeURIComponent(body.oc_numero));
-      if (ex.existe && !confirm('A OC '+body.oc_numero+' existe no Compras ('+ex.status+').\n\nO saldo dela entra pela CONFERÊNCIA do recebimento (Materiais ▸ Receber). Lançar esta entrada manual mesmo assim pode DUPLICAR o saldo.\n\nLançar assim mesmo?')) return;
-      if (ex.existe) body.forcar = true; } catch(e){}
-  }
+  // (11/12/2026) um clique só: o botão fica travado enquanto grava (clique repetido lançava a nota mais de uma vez)
+  const bt = g('ent-ok');
+  if (bt && bt.dataset.gravando === '1') return;
+  if (bt){ bt.dataset.gravando = '1'; bt.disabled = true; bt.textContent = 'Gravando…'; }
+  const soltar = () => { if (bt){ bt.dataset.gravando = ''; bt.disabled = false; bt.textContent = 'Confirmar entrada'; } };
   try {
+    // (11/12/2026) a mesma nota do mesmo fornecedor já entrou no estoque? avisa antes (o servidor também recusa sem a confirmação)
+    if (tipo !== 'aplicacao_direta' && body.documento_numero && body.fornecedor_id){
+      const rp = await mntFetch('/manutencao/api/entradas/repetida?numero='+encodeURIComponent(body.documento_numero)+'&fornecedor_id='+encodeURIComponent(body.fornecedor_id));
+      if (rp.repetida){
+        if (!confirm('⚠ '+rp.aviso+'\n\nLançar esta nota de novo mesmo assim?')){ soltar(); return; }
+        body.confirmar_repetida = true;
+      }
+    }
     const r = await mntFetch('/manutencao/api/entradas', { method:'POST', body: JSON.stringify(body) });
     mostrarToast('✅ '+r.itens+' item(ns) lançado(s)'+(r.total?' · R$ '+r.total.toFixed(2):''), 'ok');
     document.getElementById('ent-doc').style.display = 'none';
     _entOTs = null;
     if (_almVista === 'mov') almVistaMov(); else almLente('armazem');
+    _almRecebT = 0;   // a pendência "chegou, falta a nota" pode ter sido baixada: o contador do Receber é relido
     // (21/10/2026) peça nova precisa de lugar na prateleira: endereça o que entrou sem endereço e oferece a etiqueta
     if (r.destino && r.codigos && r.codigos.length) entradaPosFechar(r);
-  } catch(e){ mostrarToast('❌ '+e.message, 'warn'); }
+    if (r.oc_conferencia) entradaOCResumo(r.oc_conferencia);
+    else if (r.oc_nao_encontrada) mostrarToast('✅ Nota lançada. A OC "'+r.oc_nao_encontrada+'" não existe no Compras — a nota ficou sem conferência com pedido.', 'warn');
+  } catch(e){ soltar(); mostrarToast('❌ '+e.message, 'warn'); }
+}
+// (11/12/2026) OC na Entrada por documento: mostra o pedido e puxa os itens como sugestão (a pessoa ajusta para o que está na nota)
+let _entOC = null;
+async function entradaOC(puxarJa){
+  const g = id => document.getElementById(id), info = g('ent-oc-info'); if (!info) return;
+  const txt = g('ent-oc').value.trim(); _entOC = null;
+  if (!txt){ info.innerHTML = ''; return; }
+  let o;
+  try { o = await mntFetch('/manutencao/api/oc-para-entrada?numero='+encodeURIComponent(txt)); }
+  catch(e){ info.innerHTML = '<span style="color:#B91C1C">'+_esc(e.message)+'</span>'; return; }
+  if (!o.existe){ info.innerHTML = '<span style="color:#B45309">OC "'+_esc(txt)+'" não encontrada no Compras — a nota entra sem conferência com pedido.</span>'; return; }
+  _entOC = o; g('ent-oc').value = o.numero;
+  const falta = (o.itens||[]).filter(i => i.falta > 0);
+  const nomeSt = {rascunho:'rascunho', solicitada:'aguardando aprovação', aprovada:'aprovada', enviada:'enviada ao fornecedor', recebida_parcial:'recebida em parte', recebida:'recebida', cancelada:'cancelada', rejeitada:'rejeitada'}[o.status] || o.status;
+  info.innerHTML = '<b style="color:#1A2A5E">'+_esc(o.numero)+'</b> · '+_esc(o.fornecedor_nome||'sem fornecedor')+' · '+_esc(nomeSt)
+    + (o.ot_numero ? ' · '+_esc(o.ot_numero) : '')
+    + ' — '+(o.itens||[]).length+' peça(s) no pedido, <b>'+falta.length+'</b> ainda por entrar'
+    + (o.sem_peca ? ' · '+o.sem_peca+' item(ns) sem cadastro de peça (não entram no estoque)' : '')
+    + (falta.length ? ' <button class="btn" style="padding:1px 8px;font-size:11px" onclick="entradaOCPuxar()">Puxar itens da OC</button>' : '')
+    + (['cancelada','rejeitada'].includes(o.status) ? ' <span style="color:#B91C1C;font-weight:700">— OC '+_esc(nomeSt)+': confira o número</span>' : '');
+  if (puxarJa && falta.length) entradaOCPuxar();
+}
+function entradaOCPuxar(){
+  const o = _entOC, g = id => document.getElementById(id); if (!o) return;
+  const c = g('ent-itens');
+  const preenchidas = [...c.querySelectorAll('.plf-pc-row')].filter(r => r.querySelector('.f').value.trim());
+  if (preenchidas.length && !confirm('Trocar os itens já digitados pelos itens da OC?')) return;
+  c.innerHTML = '';
+  (o.itens||[]).filter(i => i.falta > 0).forEach(i => {
+    entradaItem();
+    const r = c.lastElementChild;
+    r.querySelector('.f').value = i.codigo; r.querySelector('.d').value = i.descricao || '';
+    r.querySelector('.h').value = i.falta; r.querySelector('.c').value = i.unidade || 'UN';
+    r.querySelector('.v').value = i.preco != null ? i.preco : '';
+    pcTotLinha(r.querySelector('.h'));
+  });
+  if (o.fornecedor_id && !g('ent-forn').value) g('ent-forn').value = o.fornecedor_id;
+  if (o.nf_numero && !g('ent-num').value) g('ent-num').value = o.nf_numero;
+  if (o.almoxarifado_codigo && g('ent-dest').value !== '__ot' && [...g('ent-dest').options].some(x => x.value === o.almoxarifado_codigo)) g('ent-dest').value = o.almoxarifado_codigo;
+  entradaTotal();
+  mostrarToast('Itens da OC puxados — ajuste quantidade e preço para o que está na nota', 'ok');
+}
+// (11/12/2026) depois de lançar: o que a nota trouxe × o que a OC pedia. Só informa — a divergência já ficou na trilha da OC.
+function entradaOCResumo(c){
+  let b = document.getElementById('ent-oc-res');
+  if (!b){ b = document.createElement('div'); b.id = 'ent-oc-res'; b.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center'; document.body.appendChild(b); }
+  const n = v => v == null ? '—' : (parseFloat(v)||0).toLocaleString('pt-BR');
+  const m = v => v == null ? '—' : (parseFloat(v)||0).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const sit = l => ({ ok:'conforme o pedido', a_menos:'veio a menos — faltam '+n(l.falta), a_mais:'veio a mais que o pedido', fora_da_oc:'não estava na OC', nao_veio:'não veio nesta nota — faltam '+n(l.falta) }[l.situacao] || l.situacao) + (l.preco_diferente ? ' · preço diferente da OC' : '');
+  const nomeSt = {recebida:'recebida', recebida_parcial:'recebida em parte', enviada:'enviada ao fornecedor', aprovada:'aprovada'}[c.status] || c.status;
+  b.innerHTML = '<div style="background:#fff;border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.3);padding:16px;width:760px;max-width:96vw;max-height:90vh;overflow:auto">'
+    + '<b style="color:#1A2A5E">Nota × '+_esc(c.oc)+'</b> <span class="muted" style="font-size:11px">— OC '+_esc(nomeSt||'')+'</span>'
+    + (c.erro ? '<div style="margin:10px 0;color:#B91C1C">'+_esc(c.erro)+'</div>'
+       : '<div style="margin:6px 0 8px;font-size:12px">'+(c.divergencias ? '<b style="color:#B45309">'+c.divergencias+' divergência(s)</b> entre a nota e o pedido. Ficaram registradas na trilha da OC.' : '<b style="color:#15803D">A nota confere com o pedido.</b>')+'</div>'
+         + '<table style="font-size:11px;width:100%"><thead><tr><th>Peça</th><th class="r">Pedido</th><th class="r">Nesta nota</th><th class="r">Já entrou</th><th class="r">Preço OC</th><th class="r">Preço nota</th><th>Situação</th></tr></thead><tbody>'
+         + (c.linhas||[]).map(l => '<tr><td><b>'+_esc(l.codigo)+'</b> <span class="muted">'+_esc(l.descricao||'')+'</span></td><td class="r mono">'+n(l.pedido)+'</td><td class="r mono">'+n(l.nesta_nota)+'</td><td class="r mono">'+n(l.lancado)+'</td><td class="r mono">'+m(l.preco_oc)+'</td><td class="r mono">'+m(l.preco_nf)+'</td><td'+(l.situacao==='ok'&&!l.preco_diferente?'':' style="font-weight:700"')+'>'+_esc(sit(l))+'</td></tr>').join('')
+         + '</tbody></table>')
+    + '<div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn p" id="ent-oc-res-ok">OK</button></div></div>';
+  b.style.display = 'flex';
+  document.getElementById('ent-oc-res-ok').onclick = async () => {
+    b.style.display = 'none';
+    // (22/10/2026) a OT estava parada esperando esta peça → oferece retomar
+    if (c.ot_aguardando && confirm('📦 Peça da '+c.ot_aguardando.numero+' chegou — a OT está em espera (aguardando peça).\n\nRetomar a OT agora (volta a Em curso)?')){
+      await mntStatusReal(c.ot_aguardando.id, 'em_andamento');
+    }
+  };
 }
 // (21/10/2026) Pós-entrada: lista dos itens do documento com caixa de seleção → etiquetas (com ou sem endereço).
 // Endereço não é obrigatório aqui: se não souber onde vai ficar, define depois no Estoque (📍) e gera a etiqueta do item.
@@ -10235,45 +10314,43 @@ async function otDocEnviar(){
 }
 async function equipDocExcluirOT(docId){ if (!confirm('Remover este documento?')) return; try { await mntFetch('/manutencao/api/documentos/'+docId, {method:'DELETE'}); otDocsRender(); } catch(e){ mostrarToast('\u274c '+e.message,'warn'); } }
 
-/* ══ RECEBIMENTOS A CONFERIR (OC recebida no Compras → saldo sobe só na conferência) ══ */
+/* ══ RECEBER — o que chegou e ainda falta lançar a nota ══
+   (11/12/2026) A conferência NÃO lança mais estoque. Uma porta só: Entrada por documento. Esta lista mostra o que o
+   Compras marcou como chegado; "Dar entrada" abre a Entrada por documento já com a OC puxada, e a pendência é baixada
+   sozinha quando a nota é lançada. */
 async function recebimentosJanela(st){
   st = st || 'pendente';
-  let rows, alms;
-  try { [rows, alms] = await Promise.all([mntFetch('/manutencao/api/recebimentos?status='+st), mntFetch('/manutencao/api/almoxarifados')]); }
+  let rows;
+  try { rows = await mntFetch('/manutencao/api/recebimentos?status='+st); }
   catch(e){ mostrarToast('\u274c '+e.message,'warn'); return; }
-  alms = Array.isArray(alms) ? alms : (alms.almoxarifados||[]);
   const dd = v => v ? _fmtData(v) : '\u2014';
   const n = v => (parseFloat(v)||0).toLocaleString('pt-BR');
+  const nomes = {pendente:'chegou, falta lançar a nota', conferida:'nota lançada', rejeitada:'não chegou / divergência'};
   document.querySelector('#eq-ficha .modal').classList.add('larga');
+  let ocAnt = null;
   document.getElementById('eq-ficha-corpo').innerHTML =
-    '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:14px;color:#1A2A5E">\ud83d\udce5 Recebimentos de OC \u2014 confer\u00eancia f\u00edsica</b><span style="cursor:pointer;font-size:18px" onclick="document.getElementById(\'eq-ficha\').classList.remove(\'show\')">\u2715</span></div>'
-    + '<div style="display:flex;gap:8px;margin:8px 0;align-items:center;font-size:11px"><label>Situa\u00e7\u00e3o <select onchange="recebimentosJanela(this.value)">'+['pendente','conferida','rejeitada'].map(x=>'<option value="'+x+'"'+(x===st?' selected':'')+'>'+x+'</option>').join('')+'</select></label>'
-    + '<span class="muted">O Compras registra o recebimento; o saldo do almoxarifado s\u00f3 sobe quando voc\u00ea confere aqui (quantidade real na caixa, local de guarda). Custo m\u00e9dio, NF e OC entram na entrada automaticamente.</span></div>'
-    + '<div style="max-height:420px;overflow:auto"><table style="font-size:11px"><thead><tr><th>OC</th><th>Recebido em</th><th>Item</th><th>Fornecedor</th><th>NF</th><th class="r">Qtd</th><th class="r">Custo</th><th>OT</th>'+(st==='pendente'?'<th class="r" style="width:80px">Conferido</th><th style="width:110px">Local</th><th>Obs.</th><th></th>':'<th>Quem/quando</th><th>Obs.</th>')+'</tr></thead><tbody>'
-    + (rows.length ? rows.map(r => '<tr><td class="bold">'+_esc(r.oc_numero||'')+'</td><td>'+dd(r.criado_em)+'</td><td><b>'+_esc(r.peca_codigo)+'</b> <span class="muted">'+_esc(r.peca_descricao||'')+'</span></td><td>'+_esc(r.fornecedor_nome||'')+'</td><td>'+_esc(r.nf_numero||'')+'</td><td class="r mono">'+n(r.quantidade)+' '+_esc(r.unidade||'')+'</td><td class="r mono">'+(r.custo_unitario!=null?n(r.custo_unitario):'')+'</td><td>'+_esc(r.ot_numero||'')+'</td>'
+    '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:14px;color:#1A2A5E">\ud83d\udce5 Receber \u2014 peças de OC</b><span style="cursor:pointer;font-size:18px" onclick="document.getElementById(\'eq-ficha\').classList.remove(\'show\')">\u2715</span></div>'
+    + '<div style="display:flex;gap:8px;margin:8px 0;align-items:center;font-size:11px"><label>Situa\u00e7\u00e3o <select onchange="recebimentosJanela(this.value)">'+['pendente','conferida','rejeitada'].map(x=>'<option value="'+x+'"'+(x===st?' selected':'')+'>'+nomes[x]+'</option>').join('')+'</select></label>'
+    + '<span class="muted">O saldo só sobe pela Entrada por documento. <b>Dar entrada</b> abre a nota já com os itens da OC; ao confirmar, a nota é comparada com o pedido e a pendência sai desta lista.</span></div>'
+    + '<div style="max-height:420px;overflow:auto"><table style="font-size:11px"><thead><tr><th>OC</th><th>Chegou em</th><th>Item</th><th>Fornecedor</th><th>NF</th><th class="r">Qtd</th><th class="r">Preço OC</th><th>OT</th>'+(st==='pendente'?'<th></th>':'<th>Quem/quando</th><th>Obs.</th>')+'</tr></thead><tbody>'
+    + (rows.length ? rows.map(r => { const primeira = r.oc_numero !== ocAnt; ocAnt = r.oc_numero;
+        return '<tr><td class="bold">'+_esc(r.oc_numero||'')+'</td><td>'+dd(r.criado_em)+'</td><td><b>'+_esc(r.peca_codigo)+'</b> <span class="muted">'+_esc(r.peca_descricao||'')+'</span></td><td>'+_esc(r.fornecedor_nome||'')+'</td><td>'+_esc(r.nf_numero||'')+'</td><td class="r mono">'+n(r.quantidade)+' '+_esc(r.unidade||'')+'</td><td class="r mono">'+(r.custo_unitario!=null?n(r.custo_unitario):'')+'</td><td>'+_esc(r.ot_numero||'')+'</td>'
         + (st==='pendente'
-           ? '<td class="r"><input id="rc-q-'+r.id+'" type="number" step="0.01" value="'+(parseFloat(r.quantidade)||0)+'" style="width:70px;text-align:right"></td>'
-             + '<td><select id="rc-a-'+r.id+'">'+alms.map(a=>'<option value="'+_esc(a.codigo)+'"'+(a.codigo===r.almoxarifado_codigo?' selected':'')+'>'+_esc(a.codigo)+'</option>').join('')+'</select></td>'
-             + '<td><input id="rc-o-'+r.id+'" placeholder="ex.: 1 avariada" style="width:120px"></td>'
-             + '<td style="white-space:nowrap"><button class="btn p" onclick="recebimentoConferir(\''+r.id+'\')">\u2705 Conferir</button> <button class="btn" onclick="recebimentoRejeitar(\''+r.id+'\')">\u2715</button></td>'
-           : '<td>'+_esc(r.conferido_por_nome||'')+' \u00b7 '+dd(r.conferido_em)+(r.quantidade_conferida!=null&&parseFloat(r.quantidade_conferida)!==parseFloat(r.quantidade)?' <span class="chip em">conferido '+n(r.quantidade_conferida)+'</span>':'')+'</td><td>'+_esc(r.observacao||'')+'</td>')
-        + '</tr>').join('')
-      : '<tr><td colspan="12" class="muted" style="padding:10px">Nenhum recebimento '+st+'.</td></tr>') + '</tbody></table></div>';
+           ? '<td style="white-space:nowrap;text-align:right">'+(primeira && r.oc_numero ? '<button class="btn p" data-oc="'+_esc(r.oc_numero)+'" onclick="recebimentoDarEntrada(this.dataset.oc)">\ud83d\udce5 Dar entrada</button> ' : '')+'<button class="btn" onclick="recebimentoRejeitar(\''+r.id+'\')">\u2715 Não chegou</button></td>'
+           : '<td>'+_esc(r.conferido_por_nome||'')+' \u00b7 '+dd(r.conferido_em)+'</td><td>'+_esc(r.observacao||'')+'</td>')
+        + '</tr>'; }).join('')
+      : '<tr><td colspan="10" class="muted" style="padding:10px">Nada aqui.</td></tr>') + '</tbody></table></div>';
   document.getElementById('eq-ficha').classList.add('show');
 }
-async function recebimentoConferir(id){
-  const g = k => (document.getElementById('rc-'+k+'-'+id)||{}).value || '';
-  try {
-    const r = await mntFetch('/manutencao/api/recebimentos/'+id+'/conferir', {method:'POST', body: JSON.stringify({quantidade: g('q'), almox: g('a'), observacao: g('o')})});
-    mostrarToast('\u2705 Conferido \u2014 saldo atualizado'+(r.diferenca?' (diferen\u00e7a '+r.diferenca+')':''),'ok'); recebimentosJanela('pendente'); carregarPecasReais();
-    // (22/10/2026) a OT estava parada esperando esta peça → oferece retomar
-    if (r.ot_aguardando && confirm('📦 Peça da '+r.ot_aguardando.numero+' chegou — a OT está em espera (aguardando peça).\n\nRetomar a OT agora (volta a Em curso)?')){
-      await mntStatusReal(r.ot_aguardando.id, 'em_andamento');
-    }
-  } catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
+// abre a Entrada por documento com a OC informada e os itens do pedido já puxados
+async function recebimentoDarEntrada(ocNumero){
+  document.getElementById('eq-ficha').classList.remove('show');
+  await entradaAbrir();
+  document.getElementById('ent-oc').value = ocNumero;
+  await entradaOC(true);
 }
 async function recebimentoRejeitar(id){
-  const m = prompt('Motivo da rejei\u00e7\u00e3o (peça errada, avariada, n\u00e3o chegou):'); if (!m) return;
+  const m = prompt('O que aconteceu? (n\u00e3o chegou, peça errada, avariada, j\u00e1 lan\u00e7ada em outra nota):'); if (!m) return;
   try { await mntFetch('/manutencao/api/recebimentos/'+id+'/rejeitar', {method:'POST', body: JSON.stringify({motivo: m})}); recebimentosJanela('pendente'); }
   catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
 }

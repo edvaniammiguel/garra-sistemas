@@ -22,7 +22,7 @@ Precisa do servidor de teste no ar e do banco de teste. Padrões = laboratório 
 | `bat_ot.py` | pedido → OT; antes de emitir não registra nem encerra; emitir, registrar, sinalizar; motivos obrigatórios; encerrar; reabrir |
 | `bat_materiais.py` | cadastro e busca; entrada que não fecha é recusada; custo médio com rateio; saída; transferência; estorno |
 | `bat_abastecimento.py` | nota move o contador; cupom repetido; leitura fora da sequência; litros dos itens fecham com a nota |
-| `bat_compras.py` | OC: rascunho → solicitar → aprovar → enviar → receber; saldo só sobe na conferência do almoxarifado; cotação com dois fornecedores |
+| `bat_compras.py` | OC: rascunho → solicitar → aprovar → enviar → receber. (11/12/2026) Uma porta só para o estoque: receber a OC e a conferência antiga não sobem saldo; a nota lançada com a OC sobe uma vez, é comparada com o pedido (a menos, a mais, fora da OC, preço diferente), baixa a pendência e marca a OC como recebida; nota repetida pede confirmação; OC da Manutenção só é recebida por quem é da Manutenção. Cotação com dois fornecedores |
 | `bat_rh.py` | colaborador fictício no controle de férias; limites de férias e abono; vencimento de NR pelo catálogo; só o RH acessa |
 | `bat_base.py` | base comum: conexão, tokens, verificações, trava contra produção |
 | `bat_tela_filtro_ot.py` | TELA (abre o sistema num navegador, precisa do Playwright; sem ele é pulado): o filtro "Estado OT" e "Tipos Trabalho" da janela de OTs do equipamento guarda a última escolha pelas duas entradas do menu, ao recarregar e depois de "Limpar Filtro" (30/11/2026) |

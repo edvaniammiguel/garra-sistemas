@@ -61,6 +61,25 @@ def entrada_ok():
     perto(_custo(), 26.0, "custo médio ponderado (10×21 + 10×31)")
 
 
+# (11/12/2026) NF 262410: um item recusado no meio da nota deixava os anteriores já lançados, e cada nova tentativa lançava de novo
+@teste("Materiais", "nota com um item recusado não lança nenhum item (não deixa entrada pela metade)")
+def entrada_tudo_ou_nada():
+    if not EST.get("a1"):
+        raise Pular("o cenário de materiais não foi montado")
+    antes = _saldo(EST["a1"])
+    def tentar(numero, segundo):
+        return chamar("admin", "POST", "/manutencao/api/entradas", {
+            "documento_tipo": "01", "documento_numero": numero, "fornecedor_id": EST["forn"], "destino_tipo": "almox", "destino": EST["a1"],
+            "itens": [{"peca": COD, "quantidade": 4, "custo_unitario": 10}, segundo], "acrescimos": 0, "desconto": 0, "total_nf": 60})
+    n1, n2 = "BAT-TN-1-" + TAG, "BAT-TN-2-" + TAG
+    for _ in range(3):
+        r = status(tentar(n1, {"peca": "BAT.NAO.EXISTE." + TAG, "quantidade": 2, "custo_unitario": 10}), 400, "nota com peça fora do Catálogo")
+    assert "Nada foi lançado" in str(r), "a mensagem não avisa que nada foi lançado: " + str(r)
+    status(tentar(n2, {"peca": COD, "quantidade": 0, "custo_unitario": 10}), 400, "nota com quantidade zero no segundo item")
+    igual(_saldo(EST["a1"]), antes, "saldo depois das notas recusadas (o primeiro item não pode ter entrado)")
+    igual(sql1("select count(*) as n from manutencao.movimentacoes where documento_numero = any($1::text[])", [n1, n2])["n"], 0, "nenhum movimento gravado pelas notas recusadas")
+
+
 # (11/12/2026) etiqueta emitida a partir de uma entrada leva fornecedor, documento e data de emissão da nota
 @teste("Materiais", "etiqueta emitida de uma entrada sai com fornecedor, número do documento e data de emissão")
 def etiqueta_da_entrada():

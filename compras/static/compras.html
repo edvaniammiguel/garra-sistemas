@@ -547,7 +547,7 @@ function addItem(dados){
     <div><input placeholder="Descrição do item" class="i-desc" value="${(dados&&dados.descricao)||''}" oninput="dicaPreco(this,'${id}');pecaBuscar(this,'${id}')">
       <input type="hidden" class="i-peca" value="${(dados&&dados.peca_id)||''}">
       <div class="hint" id="${id}-hint"></div>
-      <div id="${id}-peca" class="hint" style="color:${(dados&&dados.peca_id)?'#15803D':'var(--muted)'}">${(dados&&dados.peca_id)?'🔗 peça do catálogo — entra no estoque ao receber':'<span style="font-size:11px">Digite código/descrição para vincular a uma peça do catálogo (entra no estoque ao receber). Sem vínculo = item só do Compras.</span>'}</div>
+      <div id="${id}-peca" class="hint" style="color:${(dados&&dados.peca_id)?'#15803D':'var(--muted)'}">${(dados&&dados.peca_id)?'🔗 peça do catálogo — entra no estoque quando a nota for lançada em Materiais':'<span style="font-size:11px">Digite código/descrição para vincular a uma peça do catálogo (entra no estoque ao receber). Sem vínculo = item só do Compras.</span>'}</div>
       <div id="${id}-sug" class="peca-sug"></div></div>
     <div class="lin2">
       <input placeholder="Qtd" class="i-qtd" type="number" step="any" value="${(dados&&dados.quantidade)||1}" oninput="calcTotal()">
@@ -582,7 +582,7 @@ function pecaVincular(id, p){
   if(p.preco!=null && !row.querySelector('.i-vlr').value) row.querySelector('.i-vlr').value=Number(p.preco).toFixed(2);
   document.getElementById(id+'-sug').innerHTML='';
   const info=document.getElementById(id+'-peca'); info.style.color='#15803D';
-  info.innerHTML='🔗 peça do catálogo — entra no estoque ao receber'+(p.ref_fornecedor_nome?' · ref.: '+esc(p.ref_fornecedor_nome):'');
+  info.innerHTML='🔗 peça do catálogo — entra no estoque quando a nota for lançada em Materiais'+(p.ref_fornecedor_nome?' · ref.: '+esc(p.ref_fornecedor_nome):'');
   // fornecedor de referência preenche o cabeçalho se ainda estiver vazio
   const fh=document.getElementById('n-fornecedor'), fb=document.getElementById('n-forn-busca');
   if(fh && fb && p.ref_fornecedor_id && !fh.value){ fh.value=p.ref_fornecedor_id; fb.value=p.ref_fornecedor_nome||''; }
@@ -804,7 +804,10 @@ async function abrirDetalhe(id){
   const _houveDevolucao = (o.itens||[]).some(i=>Number(i.qtd_devolvida)>0);
   if (_houveDevolucao) acoes+=`<button class="btn btn-sec" onclick="whatsDevolucao('${o.id}')">📲 Comunicar devolução</button>`;
   if (st==='aprovada') acoes+=`<button class="btn btn-sec" onclick="acao('${o.id}','enviar')">✔ Marcar enviada (outro canal)</button>`;
-  if (st==='enviada'||st==='recebida_parcial') acoes+=`<button class="btn btn-cta" onclick="abrirReceber('${o.id}')">📦 Registrar recebimento</button>`;
+  // (11/12/2026) OC da Manutenção: só quem é da Manutenção registra o recebimento (o servidor também recusa)
+  if (st==='enviada'||st==='recebida_parcial') acoes+= (o.pode_receber===false)
+    ? `<button class="btn btn-cta" disabled style="opacity:.5;cursor:not-allowed" title="OC da Manutenção: o recebimento é registrado por quem é da Manutenção">📦 Registrar recebimento</button>`
+    : `<button class="btn btn-cta" onclick="abrirReceber('${o.id}')">📦 Registrar recebimento</button>`;
   if (st==='recebida'||st==='recebida_parcial') acoes+=`<button class="btn btn-no" onclick="abrirDevolucao('${o.id}')">↩ Registrar devolução</button>`;
   if (PODE_APROVAR && !['recebida','rejeitada','cancelada'].includes(st))
     acoes+=`<button class="btn btn-no" onclick="cancelar('${o.id}')">Cancelar OC</button>`;
@@ -1187,6 +1190,7 @@ async function abrirReceber(id){
     <div class="mh"><h2>📦 Receber ${o.numero}</h2>
       <button class="fechar" onclick="document.getElementById('modal-det').classList.remove('on')">×</button></div>
     <div class="hint" style="margin-bottom:10px">Confira o que chegou. Item que não está na OC → NÃO receber. Quantidade informada é o recebido AGORA.</div>
+    ${o.itens.some(i=>i.peca_id)?'<div class="hint" style="margin-bottom:10px"><b>Esta OC tem peça do Catálogo.</b> O estoque só sobe quando a nota é lançada em Manutenção › Materiais › Entrada por documento, informando esta OC. Lançando a nota lá, a OC já fica recebida — não é preciso marcar aqui antes.</div>':''}
     ${linhas}
     <div style="margin:12px 0 4px;font-size:11px;font-weight:800;color:var(--muted);text-transform:uppercase">➕ Veio algo fora da OC? (complemento)</div>
     <div id="rec-extras"></div>

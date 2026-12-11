@@ -334,7 +334,8 @@ async def _garantir_elo_estoque():
     """(01/09/2026) Elo Compras ↔ Estoque da Manutenção: OC ganha origem
     ('manual' | 'estoque_minimo' | 'ot') e almoxarifado de destino; o
     recebimento gera entradas PENDENTES DE CONFERÊNCIA em
-    manutencao.entradas_pendentes — o saldo só sobe quando a Luana confere."""
+    manutencao.entradas_pendentes — lista do que chegou e ainda falta lançar a nota.
+    (11/12/2026) O saldo só sobe pela Entrada por documento (Materiais); a conferência deixou de lançar estoque."""
     global _ELO_OK
     if _ELO_OK:
         return
@@ -566,6 +567,9 @@ async def detalhe_oc(oc_id: str, _auth=Depends(verificar_compras)):
     d = dict(oc)
     d["itens"] = [dict(i) for i in itens]
     d["historico"] = [dict(h) for h in hist]
+    # (11/12/2026) a tela desativa "Registrar recebimento" para quem não é da Manutenção (o servidor recusa de qualquer jeito)
+    d["da_manutencao"] = await oc_da_manutencao(d)
+    d["pode_receber"] = await pode_receber_oc(_auth, d)
     # telefone para WhatsApp: cadastrado usa o do fornecedor; avulso usa o contato digitado
     if not d.get("fornecedor_telefone") and d.get("fornecedor_avulso_contato"):
         d["fornecedor_telefone"] = d["fornecedor_avulso_contato"]
@@ -781,12 +785,17 @@ async def receber_oc(oc_id: str, request: Request, payload=Depends(verificar_com
     (acumula). Todas completas → 'recebida'; senão → 'recebida_parcial'.
     OC com ot_id: o valor recebido agora soma no custo_total da OT."""
     d = await request.json()
+    await _garantir_elo_estoque()
     oc = await ajard_query(
-        "SELECT id, status, ot_id, solicitante_id FROM compras.ordens_compra WHERE id=%s AND ativo=true",
+        "SELECT id, status, ot_id, solicitante_id, origem FROM compras.ordens_compra WHERE id=%s AND ativo=true",
         (oc_id,), fetch="one")
     if not oc:
         raise HTTPException(status_code=404, detail="OC não encontrada")
-    if not await _pode_mexer_na_oc(payload, oc):
+    # (11/12/2026) OC da Manutenção: só a Manutenção marca como recebida
+    if await oc_da_manutencao(oc):
+        if not await _tem_permissao(payload, "manutencao"):
+            raise HTTPException(status_code=403, detail="Esta OC é da Manutenção: o recebimento é registrado por quem é da Manutenção")
+    elif not await _pode_mexer_na_oc(payload, oc):
         raise HTTPException(status_code=403, detail="Só quem solicitou (ou a gestão) registra o recebimento")
     if oc["status"] not in ("enviada", "recebida_parcial"):
         raise HTTPException(status_code=400,
@@ -891,7 +900,7 @@ async def receber_oc(oc_id: str, request: Request, payload=Depends(verificar_com
     obs_receb = (d.get("observacao") or "").strip()
     msg_trilha = f"Recebimento registrado (R$ {valor_recebido_agora:.2f})"
     if pendentes_geradas:
-        msg_trilha += f" · {pendentes_geradas} item(ns) de estoque aguardando conferência no almoxarifado"
+        msg_trilha += f" · {pendentes_geradas} item(ns) de estoque aguardando a entrada da nota em Materiais"
     if obs_receb:
         msg_trilha += f" — {obs_receb}"
     await _trilha(oc_id, oc["status"], novo, msg_trilha, uid)
@@ -908,7 +917,7 @@ async def receber_oc(oc_id: str, request: Request, payload=Depends(verificar_com
                 """INSERT INTO manutencao.ot_historico (ot_id, status_de, status_para, observacao, usuario_id)
                    SELECT id, status, status, %s, %s FROM manutencao.ot WHERE id=%s""",
                 (f"📦 OC {oc_full.get('numero') or ''} recebida (R$ {valor_recebido_agora:.2f})"
-                 + (" — peças aguardam conferência no almoxarifado" if pendentes_geradas else ""), uid, oc["ot_id"]), fetch="none")
+                 + (" — peças aguardam a entrada da nota em Materiais" if pendentes_geradas else ""), uid, oc["ot_id"]), fetch="none")
         except Exception:
             pass
 
@@ -1079,6 +1088,78 @@ _COMPLEMENTO_PCT = 0.20     # percentual do valor da OC (folga em OCs grandes)
 
 _ANEXO_TIPOS = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
 _ANEXO_MAX = 10 * 1024 * 1024  # 10 MB
+
+
+# ══ (11/12/2026) OC DA MANUTENÇÃO: só quem é da Manutenção marca como recebida ══════════════════════
+# Decisão da Edvania (11/12/2026): quem confere a peça que chegou é quem está no almoxarifado. OC marcada
+# como recebida por outra área gera custo na OT e "peça chegou" sem ninguém da Manutenção ter visto a peça.
+# É "da Manutenção" a OC com OT vinculada, a que tem item do Catálogo de Peças ou a que nasceu dentro da
+# Manutenção (cotação, FMP, OT, estoque mínimo, pendência, compra direta de Materiais).
+_ORIGENS_DO_COMPRAS = {"", "manual"}
+
+
+async def oc_da_manutencao(oc) -> bool:
+    if oc.get("ot_id"):
+        return True
+    if (oc.get("origem") or "").strip().lower() not in _ORIGENS_DO_COMPRAS:
+        return True
+    r = await ajard_query(
+        "SELECT 1 AS x FROM compras.oc_itens WHERE oc_id=%s AND ativo=true AND peca_id IS NOT NULL LIMIT 1", (oc["id"],), fetch="one")
+    return bool(r)
+
+
+async def pode_receber_oc(payload, oc) -> bool:
+    """OC da Manutenção → módulo 'manutencao' (Master sempre pode). As outras seguem a regra de sempre:
+    quem solicitou ou quem tem visão geral do Compras."""
+    if await oc_da_manutencao(oc):
+        return await _tem_permissao(payload, "manutencao")
+    return await _pode_mexer_na_oc(payload, oc)
+
+
+async def receber_pela_entrada(oc_id, recebido, nf_numero, uid, resumo):
+    """(11/12/2026) A Entrada por documento (Materiais) é quem recebe a OC de peças: marca a quantidade
+    recebida de cada item, fecha o estado (recebida / recebida parcial), grava a trilha e soma o valor na OT.
+    `recebido` = [(item_id, quantidade)] do que ainda NÃO tinha sido marcado como recebido no Compras.
+    Não cria pendência de conferência: a peça já entrou no estoque pela própria entrada."""
+    oc = await ajard_query(
+        "SELECT id, numero, status, ot_id FROM compras.ordens_compra WHERE id=%s AND ativo=true", (oc_id,), fetch="one")
+    if not oc:
+        return None
+    valor = 0.0
+    for item_id, qtd in recebido:
+        if not qtd or qtd <= 0:
+            continue
+        it = await ajard_query("SELECT valor_unit FROM compras.oc_itens WHERE id=%s AND oc_id=%s AND ativo=true", (item_id, oc_id), fetch="one")
+        if not it:
+            continue
+        await ajard_query("UPDATE compras.oc_itens SET qtd_recebida = COALESCE(qtd_recebida,0)+%s WHERE id=%s", (qtd, item_id), fetch="none")
+        valor += qtd * float(it.get("valor_unit") or 0)
+    if nf_numero:
+        await ajard_query("UPDATE compras.ordens_compra SET nf_numero=%s WHERE id=%s AND COALESCE(nf_numero,'')=''", (nf_numero, oc_id), fetch="none")
+    novo = oc["status"]
+    if oc["status"] in ("aprovada", "enviada", "recebida_parcial"):
+        pend = await ajard_query(
+            """SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(qtd_recebida,0)),0) AS rec FROM compras.oc_itens
+               WHERE oc_id=%s AND ativo=true AND COALESCE(qtd_recebida,0) < quantidade""", (oc_id,), fetch="one")
+        tot = await ajard_query(
+            "SELECT COALESCE(SUM(COALESCE(qtd_recebida,0)),0) AS rec FROM compras.oc_itens WHERE oc_id=%s AND ativo=true", (oc_id,), fetch="one")
+        if int(pend["n"]) == 0:
+            novo = "recebida"
+        elif float(tot["rec"] or 0) > 0:
+            novo = "recebida_parcial"
+        if novo != oc["status"]:
+            await ajard_query("UPDATE compras.ordens_compra SET status=%s, atualizado_em=now() WHERE id=%s", (novo, oc_id), fetch="none")
+    await _trilha(oc_id, oc["status"], novo, resumo, uid)
+    if oc.get("ot_id") and valor > 0:
+        await ajard_query(
+            "UPDATE manutencao.ot SET custo_total = COALESCE(custo_total,0)+%s, atualizado_em=now() WHERE id=%s", (valor, oc["ot_id"]), fetch="none")
+    if novo != oc["status"]:
+        try:
+            from routers.cotacoes import registrar_entrega as _reg_ent
+            await _reg_ent(oc_id)
+        except Exception:
+            pass
+    return {"status": novo, "status_antes": oc["status"], "valor_recebido": round(valor, 2), "ot_id": oc.get("ot_id")}
 
 
 async def _pode_mexer_na_oc(payload, oc):

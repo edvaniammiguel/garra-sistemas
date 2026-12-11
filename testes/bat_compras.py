@@ -51,23 +51,117 @@ def caminho_da_oc():
     igual(_oc(oc)["status"], "enviada", "estado depois de enviar")
 
 
-@teste("Compras", "receber a OC não sobe o saldo: só a conferência do almoxarifado sobe")
-def receber_e_conferir():
+# (11/12/2026) UMA PORTA SÓ PARA O ESTOQUE: receber a OC e "conferir" não lançam saldo; só a Entrada por documento lança.
+# A OC é a lista de conferência da entrada: a nota é comparada com o pedido e a pendência "chegou, falta a nota" é baixada.
+def _entrada(numero, itens, total, oc=None, extra=None):
+    corpo = {"documento_tipo": "01", "documento_numero": numero, "fornecedor_id": EST["forn"][0], "destino_tipo": "almox", "destino": EST["alm"],
+             "itens": itens, "acrescimos": 0, "desconto": 0, "total_nf": total}
+    if oc:
+        corpo["oc_numero"] = oc
+    corpo.update(extra or {})
+    return chamar("admin", "POST", "/manutencao/api/entradas", corpo)
+
+
+@teste("Compras", "receber a OC e 'conferir' não sobem o saldo; a nota lançada com a OC sobe uma vez só e baixa a pendência")
+def receber_e_dar_entrada():
     oc = EST["oc"]
-    item = _oc(oc)["itens"][0]["id"]
+    cab = _oc(oc)
+    item, numero = cab["itens"][0]["id"], cab["numero"]
+    igual(cab.get("da_manutencao"), True, "OC com peça do Catálogo é da Manutenção")
+    igual(cab.get("pode_receber"), True, "Master pode registrar o recebimento")
     antes = _saldo(EST["alm"])
     r = status(chamar("admin", "POST", f"/compras/api/ocs/{oc}/receber",
                       {"nf_numero": "BAT-NF-" + TAG, "itens": [{"item_id": item, "qtd_recebida": 4, "valor_unit": 25.0}]}), 200, "registrar recebimento")
     igual(r.get("status"), "recebida", "estado da OC recebida")
-    igual(_saldo(EST["alm"]), antes, "saldo logo depois do recebimento (não pode subir ainda)")
-    pend = [x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "recebimentos a conferir") if x["oc_id"] == oc]
-    assert pend, "o recebimento não apareceu para conferência no almoxarifado"
+    igual(_saldo(EST["alm"]), antes, "saldo logo depois do recebimento (não pode subir)")
+    pend = [x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "chegou, falta a nota") if x["oc_id"] == oc]
+    assert pend, "o recebimento não apareceu em Materiais › Receber"
     rid = pend[0]["id"]
-    status(chamar("admin", "POST", f"/manutencao/api/recebimentos/{rid}/conferir", {"quantidade": 0}), 400, "conferir quantidade zero")
-    status(chamar("admin", "POST", f"/manutencao/api/recebimentos/{rid}/conferir", {"quantidade": 3, "observacao": "BAT faltou 1 na caixa"}), 200, "conferir 3 de 4")
-    igual(_saldo(EST["alm"]), antes + 3, "saldo depois da conferência")
-    status(chamar("admin", "POST", f"/manutencao/api/recebimentos/{rid}/conferir", {"quantidade": 3}), 400, "conferir duas vezes")
-    igual(_saldo(EST["alm"]), antes + 3, "saldo depois da conferência repetida")
+    r = status(chamar("admin", "POST", f"/manutencao/api/recebimentos/{rid}/conferir", {"quantidade": 3}), 400, "a conferência antiga não lança mais estoque")
+    assert "Entrada por documento" in str(r), "a recusa não orienta para a Entrada por documento: " + str(r)
+    igual(_saldo(EST["alm"]), antes, "saldo depois da conferência antiga (não pode subir)")
+    # a tela puxa os itens da OC: pelo número inteiro ou só pelo final
+    p = status(chamar("admin", "GET", "/manutencao/api/oc-para-entrada?numero=" + q(numero)), 200, "puxar itens da OC")
+    igual(p["existe"], True, "OC encontrada")
+    it = [i for i in p["itens"] if i["codigo"] == COD][0]
+    igual((it["pedido"], it["lancado"], it["falta"], it["a_conferir"], it["preco"]), (4.0, 0.0, 4.0, 4.0, 25.0), "pedido, lançado, falta, a conferir e preço")
+    igual(status(chamar("admin", "GET", "/manutencao/api/oc-para-entrada?numero=" + q(str(int(numero.split("-")[-1])))), 200, "achar pelo final")["numero"], numero, "OC pelo final do número")
+    igual(status(chamar("admin", "GET", "/manutencao/api/oc-para-entrada?numero=OC-0000-NAOEXISTE"), 200, "OC que não existe")["existe"], False, "OC inexistente")
+    # nota com 3 das 4 e preço diferente do combinado: entra, avisa e deixa 1 pendente
+    r = status(_entrada("BAT-NF-" + TAG, [{"peca": COD, "quantidade": 3, "custo_unitario": 27}], 81, oc=numero), 200, "lançar a nota com a OC")
+    igual(_saldo(EST["alm"]), antes + 3, "saldo depois da nota (subiu uma vez só)")
+    c = r.get("oc_conferencia") or {}
+    igual(c.get("oc"), numero, "conferência com a OC veio na resposta")
+    ln = [l for l in c["linhas"] if l["codigo"] == COD][0]
+    igual((ln["situacao"], ln["pedido"], ln["nesta_nota"], ln["falta"], ln["preco_diferente"]), ("a_menos", 4.0, 3.0, 1.0, True), "linha da conferência")
+    assert c["divergencias"] >= 2, "faltou apontar a quantidade a menos e o preço diferente"
+    pend = [x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "pendências") if x["oc_id"] == oc]
+    igual([float(x["quantidade"]) for x in pend], [1.0], "sobra 1 unidade 'chegou, falta a nota'")
+    igual(float(_oc(oc)["itens"][0]["qtd_recebida"]), 4.0, "a entrada não marca de novo o que o Compras já tinha marcado como recebido")
+    trilha = " | ".join(h.get("observacao") or "" for h in _oc(oc)["historico"])
+    assert "conferida com a OC" in trilha and "preço R$ 27.00 (OC R$ 25.00)" in trilha, "a divergência não ficou na trilha da OC: " + trilha[-300:]
+    # a mesma nota de novo é barrada; com confirmação entra (a última unidade), e a pendência zera
+    aviso = status(chamar("admin", "GET", "/manutencao/api/entradas/repetida?numero=" + q("BAT-NF-" + TAG) + "&fornecedor_id=" + EST["forn"][0]), 200, "consultar nota repetida")
+    igual(aviso["repetida"], True, "a tela é avisada de que a nota já foi lançada")
+    status(_entrada("BAT-NF-" + TAG, [{"peca": COD, "quantidade": 1, "custo_unitario": 25}], 25, oc=numero), 409, "nota repetida sem confirmar")
+    igual(_saldo(EST["alm"]), antes + 3, "saldo depois da nota repetida recusada")
+    r = status(_entrada("BAT-NF-" + TAG, [{"peca": COD, "quantidade": 1, "custo_unitario": 25}], 25, oc=numero, extra={"confirmar_repetida": True}), 200, "nota repetida confirmada")
+    igual(_saldo(EST["alm"]), antes + 4, "saldo com o pedido completo")
+    igual([l["situacao"] for l in r["oc_conferencia"]["linhas"] if l["codigo"] == COD], ["ok"], "pedido completo: sem divergência de quantidade")
+    igual([x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "pendências") if x["oc_id"] == oc], [], "nenhuma pendência sobrando")
+
+
+@teste("Compras", "nota lançada com OC ainda não recebida marca a OC como recebida; item fora do pedido é apontado")
+def entrada_recebe_a_oc():
+    p2 = status(chamar("admin", "POST", "/manutencao/api/pecas", {"codigo": COD + ".X", "descricao": "BAT item fora do pedido", "unidade": "UN"}), 200, "criar 2ª peça")
+    oc = status(chamar("admin", "POST", "/compras/api/ocs", {
+        "setor_codigo": EST["setor"], "fornecedor_id": EST["forn"][0], "almoxarifado_codigo": EST["alm"], "observacao": "BAT OC entrada direta",
+        "itens": [{"peca_id": EST["peca"], "descricao": "BAT correia de teste", "quantidade": 2, "unidade": "UN", "valor_unit": 25.0}]}), 200, "criar OC 2")
+    oid, numero = oc["id"], oc["numero"]
+    r = status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/solicitar", {}), 200, "solicitar")
+    if r.get("status") != "aprovada":
+        status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/aprovar", {}), 200, "aprovar")
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/enviar", {}), 200, "enviar")
+    antes = _saldo(EST["alm"])
+    r = status(_entrada("BAT-NF2-" + TAG, [{"peca": COD, "quantidade": 2, "custo_unitario": 25}, {"peca": COD + ".X", "quantidade": 1, "custo_unitario": 5}], 55, oc=numero), 200, "lançar a nota")
+    igual(_saldo(EST["alm"]), antes + 2, "saldo da peça pedida")
+    c = r["oc_conferencia"]
+    igual((c["status_antes"], c["status"]), ("enviada", "recebida"), "a entrada marcou a OC como recebida")
+    igual(sorted((l["codigo"], l["situacao"]) for l in c["linhas"]), [(COD, "ok"), (COD + ".X", "fora_da_oc")], "linhas da conferência")
+    lida = _oc(oid)
+    igual((lida["status"], float(lida["itens"][0]["qtd_recebida"])), ("recebida", 2.0), "OC recebida com a quantidade da nota")
+    igual([x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "pendências") if x["oc_id"] == oid], [], "entrada direta não cria pendência")
+    status(_entrada("BAT-NF3-" + TAG, [{"peca": COD, "quantidade": 1, "custo_unitario": 25}], 25, oc="OC-0000-NAOEXISTE"), 200, "OC digitada que não existe não trava a entrada")
+    sql("update manutencao.pecas set ativo=false where codigo=$1", COD + ".X")
+
+
+@teste("Compras", "OC da Manutenção: quem não é da Manutenção não registra o recebimento, nem tendo visão geral do Compras")
+def so_manutencao_recebe():
+    oc = status(chamar("admin", "POST", "/compras/api/ocs", {
+        "setor_codigo": EST["setor"], "fornecedor_id": EST["forn"][0], "almoxarifado_codigo": EST["alm"], "observacao": "BAT OC permissão",
+        "itens": [{"peca_id": EST["peca"], "descricao": "BAT correia de teste", "quantidade": 1, "unidade": "UN", "valor_unit": 25.0}]}), 200, "criar OC 3")
+    oid = oc["id"]
+    r = status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/solicitar", {}), 200, "solicitar")
+    if r.get("status") != "aprovada":
+        status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/aprovar", {}), 200, "aprovar")
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/enviar", {}), 200, "enviar")
+    item = _oc(oid)["itens"][0]["id"]
+    from bat_base import usuario
+    uid = usuario("op1")["id"]
+    marcas = ("compras_solicitar", "compras_ver_todas")
+    try:
+        for m in marcas:
+            sql("""insert into public.permissoes_colaborador (usuario_id, modulo, permitido) values ($1::uuid,$2,true)
+                   on conflict (usuario_id, modulo) do update set permitido=true""", uid, m)
+        sql("delete from public.permissoes_colaborador where usuario_id=$1::uuid and modulo='manutencao'", uid)
+        vista = status(chamar("op1", "GET", f"/compras/api/ocs/{oid}"), 200, "quem tem visão geral enxerga a OC")
+        igual((vista["da_manutencao"], vista["pode_receber"]), (True, False), "a tela recebe o aviso para desativar o botão")
+        r = status(chamar("op1", "POST", f"/compras/api/ocs/{oid}/receber", {"itens": [{"item_id": item, "qtd_recebida": 1}]}), 403, "receber sem ser da Manutenção")
+        assert "Manutenção" in str(r), "a recusa não explica o motivo: " + str(r)
+        igual(_oc(oid)["status"], "enviada", "a OC continua aguardando")
+    finally:
+        sql("delete from public.permissoes_colaborador where usuario_id=$1::uuid and modulo = any($2::text[])", uid, list(marcas))
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/cancelar", {"motivo": "BAT limpeza"}), 200, "cancelar a OC de teste")
 
 
 @teste("Compras", "cotação com dois fornecedores: preços gravados e preço negativo recusado")
