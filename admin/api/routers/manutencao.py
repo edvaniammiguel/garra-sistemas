@@ -1400,7 +1400,8 @@ def _rubrica_material(tipo_mov: str, familia: str, descricao: str) -> str:
 # Custo médio = média ponderada; último preço = o que foi pago da última vez. Subconsulta por linha
 # (índice em peca_id + criado_em cobre); peça sem entrada valorizada = NULL.
 _ULTIMO_PRECO_SQL = ("(SELECT m.custo_unitario FROM manutencao.movimentacoes m WHERE m.peca_id=p.id "
-                     "AND m.tipo='entrada' AND m.custo_unitario IS NOT NULL ORDER BY m.criado_em DESC LIMIT 1) AS ultimo_preco")
+                     "AND m.tipo='entrada' AND m.custo_unitario IS NOT NULL AND m.estornado_em IS NULL AND m.estorno_de IS NULL "   # (14/12/2026) entrada estornada não é compra
+                     "ORDER BY m.criado_em DESC LIMIT 1) AS ultimo_preco")
 
 
 @router.get("/manutencao/api/pecas")
@@ -4071,7 +4072,79 @@ async def recebimentos_listar(status: str = "pendente", _auth=Depends(verificar_
                   (SELECT nome FROM public.usuarios_garra u WHERE u.id = r.conferido_por) AS conferido_por_nome
            FROM manutencao.entradas_pendentes r JOIN manutencao.pecas p ON p.id = r.peca_id
            WHERE r.status = %s ORDER BY r.criado_em DESC LIMIT 300""", (status,)) or []
-    return [_tab_row(r) for r in rows]
+    out = [_tab_row(r) for r in rows]
+    # (11/12/2026) pendência cuja nota JÁ foi lançada por fora (entrada sem informar a OC): a tela mostra e oferece a baixa
+    if status == "pendente":
+        for d, r in zip(out, rows):
+            ex = await _pend_entrada_existente(r)
+            d["ja_lancada"] = ({"documento": ex["documento"], "quando": ex["quando"].isoformat() if ex.get("quando") else None,
+                                "quantidade": float(ex["q"] or 0)} if ex else None)
+    return out
+
+
+async def _pend_entrada_existente(r):
+    """A peça desta pendência já entrou no estoque? Procura entrada não estornada da mesma peça ligada à mesma OC
+    ou com o mesmo número de nota informado no recebimento (e, havendo fornecedor nos dois lados, o mesmo fornecedor),
+    lançada do dia do recebimento em diante ou até 30 dias antes."""
+    conds, pars = [], [r["peca_id"]]
+    if r.get("oc_numero"):
+        # (14/12/2026) antes de 11/12 a OC era texto livre na entrada: "0121" e "OC-2026-0121" são a mesma OC
+        conds.append("(m.oc_numero = %s OR (m.oc_numero ~ '^[0-9]+$' AND %s ~ ('-0*' || m.oc_numero || '$')))"); pars += [r["oc_numero"], r["oc_numero"]]
+    if (r.get("nf_numero") or "").strip():
+        conds.append("(m.documento_numero = %s AND (m.fornecedor_id IS NULL OR %s::uuid IS NULL OR m.fornecedor_id = %s::uuid))")
+        forn = str(r["fornecedor_id"]) if r.get("fornecedor_id") else None
+        pars += [r["nf_numero"].strip(), forn, forn]
+    if not conds:
+        return None
+    pars.append(r["criado_em"])
+    return await ajard_query(
+        f"""SELECT SUM(m.quantidade) AS q, MIN(m.criado_em) AS quando,
+                   MIN(COALESCE((SELECT td.nome FROM manutencao.tipos_documento td WHERE td.codigo = m.documento_tipo), 'Doc.') || ' ' || COALESCE(m.documento_numero,'s/ nº')) AS documento
+            FROM manutencao.movimentacoes m
+            WHERE m.peca_id = %s AND m.tipo = 'entrada' AND m.estornado_em IS NULL AND m.estorno_de IS NULL
+              AND ({' OR '.join(conds)}) AND m.criado_em >= %s::timestamptz - interval '30 days'
+            HAVING SUM(m.quantidade) > 0""", pars, fetch="one")
+
+
+@router.post("/manutencao/api/recebimentos/baixar-lancadas")
+async def recebimentos_baixar_lancadas(request: Request, payload=Depends(verificar_manutencao)):
+    """(11/12/2026) Dá baixa, de uma vez, nas pendências de uma OC cuja nota já foi lançada por fora. NÃO mexe em
+    saldo: só tira da lista e amarra a entrada existente à OC (para a OC enxergar o que já entrou)."""
+    await _garantir_recebimentos()
+    d = await request.json()
+    oc_id = (d.get("oc_id") or "").strip()
+    if not oc_id:
+        raise HTTPException(status_code=400, detail="Informe a OC")
+    rows = await ajard_query("SELECT * FROM manutencao.entradas_pendentes WHERE oc_id=%s AND status='pendente' ORDER BY criado_em", (oc_id,)) or []
+    uid = await _usuario_id(payload)
+    baixadas, ficaram = 0, 0
+    for r in rows:
+        ex = await _pend_entrada_existente(r)
+        if not ex:
+            ficaram += 1
+            continue
+        if r.get("oc_numero") and (r.get("nf_numero") or "").strip():
+            forn = str(r["fornecedor_id"]) if r.get("fornecedor_id") else None
+            await ajard_query(
+                """UPDATE manutencao.movimentacoes m SET oc_numero=%s
+                   WHERE m.peca_id=%s AND m.tipo='entrada' AND m.estornado_em IS NULL AND m.estorno_de IS NULL
+                     AND (COALESCE(m.oc_numero,'')='' OR (m.oc_numero ~ '^[0-9]+$' AND %s ~ ('-0*' || m.oc_numero || '$')))
+                     AND m.documento_numero=%s AND (m.fornecedor_id IS NULL OR %s::uuid IS NULL OR m.fornecedor_id=%s::uuid)
+                     AND m.criado_em >= %s::timestamptz - interval '30 days'""",
+                (r["oc_numero"], r["peca_id"], r["oc_numero"], r["nf_numero"].strip(), forn, forn, r["criado_em"]), fetch="none")
+        await ajard_query(
+            """UPDATE manutencao.entradas_pendentes SET status='conferida', quantidade_conferida=quantidade, observacao=%s, conferido_por=%s, conferido_em=now()
+               WHERE id=%s AND status='pendente'""", (f"Nota já lançada antes: {ex['documento']}", uid, r["id"]), fetch="none")
+        baixadas += 1
+    if baixadas:
+        try:
+            await ajard_query(
+                """INSERT INTO compras.oc_historico (oc_id, status_de, status_para, observacao, usuario_id)
+                   SELECT id, status, status, %s, %s FROM compras.ordens_compra WHERE id=%s""",
+                (f"Materiais: {baixadas} item(ns) baixado(s) da lista Receber — a nota já tinha sido lançada no estoque", uid, oc_id), fetch="none")
+        except Exception as e:
+            print(f"[baixar-lancadas] trilha: {e}")
+    return {"ok": True, "baixadas": baixadas, "ficaram": ficaram}
 
 
 @router.post("/manutencao/api/recebimentos/{rid}/conferir")

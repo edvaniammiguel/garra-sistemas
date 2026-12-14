@@ -135,6 +135,37 @@ def entrada_recebe_a_oc():
     sql("update manutencao.pecas set ativo=false where codigo=$1", COD + ".X")
 
 
+@teste("Compras", "nota lançada sem informar a OC: Receber mostra 'já entrou' e a baixa tira da lista sem mexer no saldo")
+def baixar_ja_lancadas():
+    oc = status(chamar("admin", "POST", "/compras/api/ocs", {
+        "setor_codigo": EST["setor"], "fornecedor_id": EST["forn"][0], "almoxarifado_codigo": EST["alm"], "observacao": "BAT OC já lançada",
+        "itens": [{"peca_id": EST["peca"], "descricao": "BAT correia de teste", "quantidade": 2, "unidade": "UN", "valor_unit": 25.0}]}), 200, "criar OC 4")
+    oid, numero = oc["id"], oc["numero"]
+    r = status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/solicitar", {}), 200, "solicitar")
+    if r.get("status") != "aprovada":
+        status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/aprovar", {}), 200, "aprovar")
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/enviar", {}), 200, "enviar")
+    nf = "BAT-NF4-" + TAG
+    # a nota foi lançada com a OC digitada só pelo final e apontando para uma OC que não existe com esse final ("texto livre" antigo)
+    status(_entrada(nf, [{"peca": COD, "quantidade": 2, "custo_unitario": 25}], 50), 200, "lançar a nota SEM informar a OC")
+    sql("update manutencao.movimentacoes set oc_numero=$2 where documento_numero=$1", nf, str(int(numero.split("-")[-1])).zfill(4))
+    item = _oc(oid)["itens"][0]["id"]
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/receber", {"nf_numero": nf, "itens": [{"item_id": item, "qtd_recebida": 2}]}), 200, "marcar recebida no Compras")
+    antes = _saldo(EST["alm"])
+    pend = [x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "lista Receber") if x["oc_id"] == oid]
+    igual(len(pend), 1, "a pendência apareceu")
+    assert pend[0].get("ja_lancada") and pend[0]["ja_lancada"]["documento"].endswith(nf), "a lista não avisou que a nota já foi lançada: " + str(pend[0].get("ja_lancada"))
+    outras = [x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "lista Receber") if x["oc_id"] != oid and x.get("ja_lancada") and x["ja_lancada"]["documento"].endswith(nf)]
+    igual(outras, [], "pendência de outra OC não é marcada por esta nota")
+    r = status(chamar("admin", "POST", "/manutencao/api/recebimentos/baixar-lancadas", {"oc_id": oid}), 200, "baixar as já lançadas")
+    igual((r["baixadas"], r["ficaram"]), (1, 0), "itens baixados")
+    igual(_saldo(EST["alm"]), antes, "a baixa não mexe no saldo")
+    igual([x for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "lista Receber") if x["oc_id"] == oid], [], "saiu da lista")
+    p = status(chamar("admin", "GET", "/manutencao/api/oc-para-entrada?numero=" + q(numero)), 200, "OC depois da baixa")
+    it = [i for i in p["itens"] if i["codigo"] == COD][0]
+    igual((it["lancado"], it["falta"]), (2.0, 0.0), "a entrada ficou ligada à OC (nada mais por entrar)")
+
+
 @teste("Compras", "OC da Manutenção: quem não é da Manutenção não registra o recebimento, nem tendo visão geral do Compras")
 def so_manutencao_recebe():
     oc = status(chamar("admin", "POST", "/compras/api/ocs", {

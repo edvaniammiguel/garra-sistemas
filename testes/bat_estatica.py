@@ -195,3 +195,8 @@ def um_campo_de_pesquisa_por_tela():
         assert ("busca:'" + campo + "'") in tela, "a barra de cima deixou de criar o campo " + campo
     assert "ind-busca" not in tela, "o menu lateral dos Indicadores voltou a ter campo de pesquisa"
     assert 'id="rf-busca"' in tela, "o relatório dos Indicadores perdeu o campo Pesquisar"
+    # (14/12/2026) em Movimentos a pesquisa da barra filtra o próprio extrato; não pode trocar as linhas pelas do Estoque
+    i = tela.index("function buscarPecas(){")
+    corpo = tela[i:i + 900]
+    assert "_almVista === 'mov'" in corpo and "mv-peca" in corpo, "a pesquisa da barra voltou a ignorar a consulta Movimentos (colunas sem título)"
+    assert "_almVista !== 'lista'" in corpo, "a pesquisa da barra voltou a escrever linhas do Estoque debaixo do cabeçalho de outra consulta"

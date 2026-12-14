@@ -7669,7 +7669,21 @@ function almLente(l){
   montarNavAlm();
   carregarPecasReais();
 }
-function buscarPecas(){ clearTimeout(_almT); _almT = setTimeout(carregarPecasReais, 350); }
+// (14/12/2026) o campo de pesquisa da barra vale para a consulta que está na tela. Antes, digitar nele dentro de
+// Movimentos (ou Abaixo do mínimo, Peças das OTs, Pedidos) trocava as linhas pelas do Estoque e deixava o
+// cabeçalho da outra consulta: colunas sem título e valores embaixo do título errado.
+function buscarPecas(){
+  clearTimeout(_almT);
+  _almT = setTimeout(() => {
+    const txt = ((document.getElementById('alm-busca')||{}).value || '').trim();
+    if (_almVista === 'mov'){   // extrato: a pesquisa é o filtro "Peça" do próprio extrato
+      const pc = document.getElementById('mv-peca');
+      if (pc){ pc.value = txt; almVistaMov(); return; }
+    }
+    if (_almVista !== 'lista'){ almLente(_almLente); return; }   // outras consultas: volta à lista (Catálogo/Estoque), com o cabeçalho dela
+    carregarPecasReais();
+  }, 350);
+}
 // (21/10/2026) Estoque: endereço direto na grelha (entrada urgente deixa sem local; aqui se resolve) + etiqueta pelo botão direito
 async function estoqueEndereco(tr){
   const loc = prompt('Endereço de '+tr.dataset.cod+' no '+tr.dataset.alm+' (Prateleira-Nicho, ex.: P-02-N-03):', tr.dataset.loc || '');
@@ -10325,22 +10339,37 @@ async function recebimentosJanela(st){
   catch(e){ mostrarToast('\u274c '+e.message,'warn'); return; }
   const dd = v => v ? _fmtData(v) : '\u2014';
   const n = v => (parseFloat(v)||0).toLocaleString('pt-BR');
-  const nomes = {pendente:'chegou, falta lançar a nota', conferida:'nota lançada', rejeitada:'não chegou / divergência'};
+  const nomes = {pendente:'chegou, falta lançar a nota', conferida:'nota lançada', rejeitada:'baixado sem nota (não chegou, errado…)'};
   document.querySelector('#eq-ficha .modal').classList.add('larga');
   let ocAnt = null;
   document.getElementById('eq-ficha-corpo').innerHTML =
     '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:14px;color:#1A2A5E">\ud83d\udce5 Receber \u2014 peças de OC</b><span style="cursor:pointer;font-size:18px" onclick="document.getElementById(\'eq-ficha\').classList.remove(\'show\')">\u2715</span></div>'
     + '<div style="display:flex;gap:8px;margin:8px 0;align-items:center;font-size:11px"><label>Situa\u00e7\u00e3o <select onchange="recebimentosJanela(this.value)">'+['pendente','conferida','rejeitada'].map(x=>'<option value="'+x+'"'+(x===st?' selected':'')+'>'+nomes[x]+'</option>').join('')+'</select></label>'
-    + '<span class="muted">O saldo só sobe pela Entrada por documento. <b>Dar entrada</b> abre a nota já com os itens da OC; ao confirmar, a nota é comparada com o pedido e a pendência sai desta lista.</span></div>'
+    + '<span class="muted">O saldo só sobe pela Entrada por documento. <b>Dar entrada</b> abre a nota já com os itens da OC; ao confirmar, a nota é comparada com o pedido e a pendência sai desta lista. Nota que já foi lançada por fora aparece marcada em verde: use <b>Baixar já lançados</b>.</span></div>'
     + '<div style="max-height:420px;overflow:auto"><table style="font-size:11px"><thead><tr><th>OC</th><th>Chegou em</th><th>Item</th><th>Fornecedor</th><th>NF</th><th class="r">Qtd</th><th class="r">Preço OC</th><th>OT</th>'+(st==='pendente'?'<th></th>':'<th>Quem/quando</th><th>Obs.</th>')+'</tr></thead><tbody>'
     + (rows.length ? rows.map(r => { const primeira = r.oc_numero !== ocAnt; ocAnt = r.oc_numero;
-        return '<tr><td class="bold">'+_esc(r.oc_numero||'')+'</td><td>'+dd(r.criado_em)+'</td><td><b>'+_esc(r.peca_codigo)+'</b> <span class="muted">'+_esc(r.peca_descricao||'')+'</span></td><td>'+_esc(r.fornecedor_nome||'')+'</td><td>'+_esc(r.nf_numero||'')+'</td><td class="r mono">'+n(r.quantidade)+' '+_esc(r.unidade||'')+'</td><td class="r mono">'+(r.custo_unitario!=null?n(r.custo_unitario):'')+'</td><td>'+_esc(r.ot_numero||'')+'</td>'
+        // (11/12/2026) nota já lançada por fora (sem informar a OC): avisa na linha e oferece a baixa da OC de uma vez, sem mexer no saldo
+        const jaN = rows.filter(x => x.oc_id === r.oc_id && x.ja_lancada).length, totN = rows.filter(x => x.oc_id === r.oc_id).length;
+        const ja = r.ja_lancada ? '<div style="color:#15803D;font-size:10px">já entrou no estoque — '+_esc(r.ja_lancada.documento)+(r.ja_lancada.quando?' em '+dd(r.ja_lancada.quando):'')+'</div>' : '';
+        return '<tr><td class="bold">'+_esc(r.oc_numero||'')+'</td><td>'+dd(r.criado_em)+'</td><td><b>'+_esc(r.peca_codigo)+'</b> <span class="muted">'+_esc(r.peca_descricao||'')+'</span>'+ja+'</td><td>'+_esc(r.fornecedor_nome||'')+'</td><td>'+_esc(r.nf_numero||'')+'</td><td class="r mono">'+n(r.quantidade)+' '+_esc(r.unidade||'')+'</td><td class="r mono">'+(r.custo_unitario!=null?n(r.custo_unitario):'')+'</td><td>'+_esc(r.ot_numero||'')+'</td>'
         + (st==='pendente'
-           ? '<td style="white-space:nowrap;text-align:right">'+(primeira && r.oc_numero ? '<button class="btn p" data-oc="'+_esc(r.oc_numero)+'" onclick="recebimentoDarEntrada(this.dataset.oc)">\ud83d\udce5 Dar entrada</button> ' : '')+'<button class="btn" onclick="recebimentoRejeitar(\''+r.id+'\')">\u2715 Não chegou</button></td>'
+           ? '<td style="white-space:nowrap;text-align:right">'
+             + (primeira && jaN ? '<button class="btn p" onclick="recebimentoBaixarLancadas(\''+r.oc_id+'\','+jaN+')" title="A nota destes itens já foi lançada no estoque. Tira da lista sem mexer no saldo.">\u2714 Baixar '+(jaN===totN?'':jaN+' ')+'já lançado'+(jaN>1?'s':'')+'</button> ' : '')
+             + (primeira && r.oc_numero && jaN < totN ? '<button class="btn'+(jaN?'':' p')+'" data-oc="'+_esc(r.oc_numero)+'" onclick="recebimentoDarEntrada(this.dataset.oc)">\ud83d\udce5 Dar entrada</button> ' : '')
+             + '<button class="btn" onclick="recebimentoRejeitar(\''+r.id+'\')" title="Tirar este item da lista sem lançar nota: não chegou, peça errada, avariada ou já lançada em outra nota">\u2715 Dar baixa</button></td>'
            : '<td>'+_esc(r.conferido_por_nome||'')+' \u00b7 '+dd(r.conferido_em)+'</td><td>'+_esc(r.observacao||'')+'</td>')
         + '</tr>'; }).join('')
       : '<tr><td colspan="10" class="muted" style="padding:10px">Nada aqui.</td></tr>') + '</tbody></table></div>';
   document.getElementById('eq-ficha').classList.add('show');
+}
+// (11/12/2026) a nota já tinha sido lançada sem informar a OC: tira os itens da lista e liga a entrada à OC. Não mexe no saldo.
+async function recebimentoBaixarLancadas(ocId, n){
+  if (!confirm('Dar baixa em '+n+' item(ns) cuja nota já foi lançada no estoque?\n\nO saldo NÃO muda: os itens só saem desta lista e a entrada fica ligada à OC.')) return;
+  try {
+    const r = await mntFetch('/manutencao/api/recebimentos/baixar-lancadas', {method:'POST', body: JSON.stringify({oc_id: ocId})});
+    mostrarToast('\u2705 '+r.baixadas+' item(ns) baixado(s)'+(r.ficaram?' \u00b7 '+r.ficaram+' continuam na lista (sem nota lançada)':''), 'ok');
+    _almRecebT = 0; recebimentosJanela('pendente'); montarNavAlm && montarNavAlm();
+  } catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
 }
 // abre a Entrada por documento com a OC informada e os itens do pedido já puxados
 async function recebimentoDarEntrada(ocNumero){
@@ -10351,7 +10380,7 @@ async function recebimentoDarEntrada(ocNumero){
 }
 async function recebimentoRejeitar(id){
   const m = prompt('O que aconteceu? (n\u00e3o chegou, peça errada, avariada, j\u00e1 lan\u00e7ada em outra nota):'); if (!m) return;
-  try { await mntFetch('/manutencao/api/recebimentos/'+id+'/rejeitar', {method:'POST', body: JSON.stringify({motivo: m})}); recebimentosJanela('pendente'); }
+  try { await mntFetch('/manutencao/api/recebimentos/'+id+'/rejeitar', {method:'POST', body: JSON.stringify({motivo: m})}); _almRecebT = 0; recebimentosJanela('pendente'); }
   catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
 }
 /* ══ ANÁLISE ABC ══ */

@@ -137,6 +137,24 @@ def estorno():
     status(chamar("admin", "POST", "/manutencao/api/entradas/estornar", {"lote": EST["lote2"], "motivo": "BAT de novo"}), (400, 404, 409), "estornar duas vezes")
 
 
+# (14/12/2026) W950/26: a "Últ. compra" mostrava R$ 83,00 de uma entrada que tinha sido estornada
+@teste("Materiais", "'Últ. compra' ignora entrada estornada")
+def ultima_compra_sem_estornada():
+    if not EST.get("a1"):
+        raise Pular("o cenário de materiais não foi montado")
+    def ultimo():
+        r = status(chamar("admin", "GET", "/manutencao/api/pecas?busca=" + q(COD)), 200, "catálogo")
+        lst = r if isinstance(r, list) else (r.get("itens") or r.get("pecas") or [])
+        return [x for x in lst if x["codigo"] == COD][0].get("ultimo_preco")
+    antes = ultimo()
+    r = status(chamar("admin", "POST", "/manutencao/api/entradas", {
+        "documento_tipo": "01", "documento_numero": "BAT-UC-" + TAG, "fornecedor_id": EST["forn"], "destino_tipo": "almox", "destino": EST["a1"],
+        "itens": [{"peca": COD, "quantidade": 1, "custo_unitario": 777.77}], "acrescimos": 0, "desconto": 0, "total_nf": 777.77}), 200, "entrada a R$ 777,77")
+    igual(float(ultimo()), 777.77, "última compra logo depois da entrada")
+    status(chamar("admin", "POST", "/manutencao/api/entradas/estornar", {"lote": r["lote"], "motivo": "BAT entrada lançada por engano"}), 200, "estornar")
+    igual(ultimo(), antes, "última compra depois do estorno volta à compra anterior")
+
+
 @teste("Materiais", "entrada guarda a data da nota separada da data do lançamento, e recusa data futura")
 def data_da_nota():
     import datetime as dt
