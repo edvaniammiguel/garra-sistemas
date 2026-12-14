@@ -4141,7 +4141,7 @@ async def recebimentos_baixar_lancadas(request: Request, payload=Depends(verific
             await ajard_query(
                 """INSERT INTO compras.oc_historico (oc_id, status_de, status_para, observacao, usuario_id)
                    SELECT id, status, status, %s, %s FROM compras.ordens_compra WHERE id=%s""",
-                (f"Materiais: {baixadas} item(ns) baixado(s) da lista Receber — a nota já tinha sido lançada no estoque", uid, oc_id), fetch="none")
+                (f"Materiais: {baixadas} item(ns) removido(s) da lista Receber — a nota já tinha sido lançada no estoque", uid, oc_id), fetch="none")
         except Exception as e:
             print(f"[baixar-lancadas] trilha: {e}")
     return {"ok": True, "baixadas": baixadas, "ficaram": ficaram}
@@ -4154,7 +4154,7 @@ async def recebimento_conferir(rid: str, request: Request, payload=Depends(verif
     Antes havia duas portas e quem lançava a nota e depois conferia a OC duplicava o saldo. A rota fica para
     que uma tela antiga, ainda aberta, receba a orientação em vez de um erro sem explicação."""
     raise HTTPException(status_code=400, detail="A conferência não lança mais estoque. Use Materiais › Receber › Dar entrada: "
-                        "a Entrada por documento puxa os itens da OC, compara com a nota e baixa a pendência sozinha.")
+                        "a Entrada por documento puxa os itens da OC, compara com a nota e remove a pendência da lista sozinha.")
 
 
 @router.post("/manutencao/api/recebimentos/{rid}/rejeitar")

@@ -148,7 +148,7 @@ window.GUIAS_MANUTENCAO = {
       { alvo: () => [...document.querySelectorAll('#mwbar-alm button')].find(b => /Receber/.test(b.textContent)),
         antes: () => { const e = document.getElementById('ent-doc'); if (e) e.style.display = 'none'; },
         titulo: '📥 Receber (ordens de compra)',
-        texto: '<b>Receber</b> lista as peças de OC que chegaram e ainda não tiveram a nota lançada. <b>Dar entrada</b> abre a Entrada por documento já com os itens da OC: ajuste para o que está na nota e confirme. O sistema compara a nota com o pedido e a pendência sai da lista. <b>Não chegou</b> pede o motivo; OT em espera dessa peça pergunta se retoma.' },
+        texto: '<b>Receber</b> lista as peças de OC que chegaram e ainda não tiveram a nota lançada. <b>Dar entrada</b> abre a Entrada por documento já com os itens da OC: ajuste para o que está na nota e confirme. O sistema compara a nota com o pedido e a pendência sai da lista. Nota que já foi lançada por fora aparece em verde: <b>Remover os já lançados</b> tira da lista sem mexer no saldo. <b>Remover da lista</b>, em cada linha, pede o motivo (não chegou, peça errada). OT em espera dessa peça pergunta se retoma.' },
       { titulo: 'Pronto! ✅',
         texto: 'Resumo: <b>cadastrar → endereçar → entrada por documento (fecha com a NF) → etiquetas</b>; compra por OC: informe a OC na entrada (ou use <b>Receber › Dar entrada</b>) para puxar os itens e conferir com a nota. A parte 2 (saída pela OT, extrato, inventário) está na demonstração seguinte. Passo a passo completo no <b>POP-MAT-01</b>.' },
     ],
