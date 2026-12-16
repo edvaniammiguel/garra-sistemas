@@ -6966,7 +6966,7 @@ let _almRecebN = 0, _almRecebT = 0;
 async function _almRecebPend(){
   // (12/11/2026) badge do 📦 Receber: peças de OC que chegaram e ainda não tiveram a nota lançada (cache 60 s)
   if (Date.now() - _almRecebT < 60000) return _almRecebN;
-  try { const r = await mntFetch('/manutencao/api/recebimentos?status=pendente'); _almRecebN = Array.isArray(r) ? r.length : 0; } catch(e){ _almRecebN = 0; }
+  try { const r = await mntFetch('/manutencao/api/recebimentos?status=pendente'); _almRecebN = Array.isArray(r) ? new Set(r.map(x => x.oc_id || x.oc_numero || x.id)).size : 0; } catch(e){ _almRecebN = 0; }   // (16/12/2026) conta ordens de compra, não itens
   _almRecebT = Date.now(); return _almRecebN;
 }
 function almGrpAlternarNav(k){
@@ -7462,6 +7462,7 @@ function _tiposDocOpts(sel){
 }
 let _entOTs = null;
 async function entradaAbrir(){
+  _entOCMarc = null;
   await _tiposDocumento();
   const alms = _almList || [];
   if (!_mntFornList || !_mntFornList.length) {
@@ -7641,6 +7642,7 @@ async function entradaOK(){
                  observacao: g('ent-obs').value.trim(), itens,
                  acrescimos: g('ent-acr').value || null, desconto: g('ent-desc').value || null,
                  total_nf: g('ent-tnf').value || null };
+  if (_entOCMarc && _entOCMarc.oc === body.oc_numero && _entOCMarc.ag.length) body.oc_aguardando = _entOCMarc.ag;
   if (g('ent-ok') && g('ent-ok').disabled){ mostrarToast('A entrada não fecha com o total da NF — confira os itens','warn'); return; }
   if (tipo === 'aplicacao_direta'){
     body.ot_id = g('ent-ot').value;
@@ -7665,7 +7667,7 @@ async function entradaOK(){
     const r = await mntFetch('/manutencao/api/entradas', { method:'POST', body: JSON.stringify(body) });
     mostrarToast('✅ '+r.itens+' item(ns) lançado(s)'+(r.total?' · R$ '+r.total.toFixed(2):''), 'ok');
     document.getElementById('ent-doc').style.display = 'none';
-    _entOTs = null;
+    _entOTs = null; _entOCMarc = null;
     if (_almVista === 'mov') almVistaMov(); else almLente('armazem');
     _almRecebT = 0;   // a pendência "chegou, falta a nota" pode ter sido baixada: o contador do Receber é relido
     // (21/10/2026) peça nova precisa de lugar na prateleira: endereça o que entrou sem endereço e oferece a etiqueta
@@ -7676,6 +7678,7 @@ async function entradaOK(){
 }
 // (11/12/2026) OC na Entrada por documento: mostra o pedido e puxa os itens como sugestão (a pessoa ajusta para o que está na nota)
 let _entOC = null;
+let _entOCMarc = null;   // (16/12/2026) vindo do Receber: {oc, so:Set(códigos marcados), ag:[códigos que ainda não chegaram]}
 async function entradaOC(puxarJa){
   const g = id => document.getElementById(id), info = g('ent-oc-info'); if (!info) return;
   const txt = g('ent-oc').value.trim(); _entOC = null;
@@ -7701,7 +7704,8 @@ function entradaOCPuxar(){
   const preenchidas = [...c.querySelectorAll('.plf-pc-row')].filter(r => r.querySelector('.f').value.trim());
   if (preenchidas.length && !confirm('Trocar os itens já digitados pelos itens da OC?')) return;
   c.innerHTML = '';
-  (o.itens||[]).filter(i => i.falta > 0).forEach(i => {
+  const marc = _entOCMarc && _entOCMarc.oc === o.numero ? _entOCMarc.so : null;
+  (o.itens||[]).filter(i => i.falta > 0 && (!marc || marc.has(i.codigo))).forEach(i => {
     entradaItem();
     const r = c.lastElementChild;
     r.querySelector('.f').value = i.codigo; r.querySelector('.d').value = i.descricao || '';
@@ -7721,14 +7725,14 @@ function entradaOCResumo(c){
   if (!b){ b = document.createElement('div'); b.id = 'ent-oc-res'; b.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center'; document.body.appendChild(b); }
   const n = v => v == null ? '—' : (parseFloat(v)||0).toLocaleString('pt-BR');
   const m = v => v == null ? '—' : (parseFloat(v)||0).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
-  const sit = l => ({ ok:'conforme o pedido', a_menos:'veio a menos — faltam '+n(l.falta), a_mais:'veio a mais que o pedido', fora_da_oc:'não estava na OC', nao_veio:'não veio nesta nota — faltam '+n(l.falta) }[l.situacao] || l.situacao) + (l.preco_diferente ? ' · preço diferente da OC' : '');
+  const sit = l => ({ ok:'conforme o pedido', a_menos:'veio a menos — faltam '+n(l.falta), a_mais:'veio a mais que o pedido', fora_da_oc:'não estava na OC', nao_veio:'não veio nesta nota — faltam '+n(l.falta), aguardando:'ainda aguardando chegar ('+n(l.falta)+')' }[l.situacao] || l.situacao) + (l.preco_diferente ? ' · preço diferente da OC' : '');
   const nomeSt = {recebida:'recebida', recebida_parcial:'recebida em parte', enviada:'enviada ao fornecedor', aprovada:'aprovada'}[c.status] || c.status;
   b.innerHTML = '<div style="background:#fff;border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.3);padding:16px;width:760px;max-width:96vw;max-height:90vh;overflow:auto">'
     + '<b style="color:#1A2A5E">Nota × '+_esc(c.oc)+'</b> <span class="muted" style="font-size:11px">— OC '+_esc(nomeSt||'')+'</span>'
     + (c.erro ? '<div style="margin:10px 0;color:#B91C1C">'+_esc(c.erro)+'</div>'
        : '<div style="margin:6px 0 8px;font-size:12px">'+(c.divergencias ? '<b style="color:#B45309">'+c.divergencias+' divergência(s)</b> entre a nota e o pedido. Ficaram registradas na trilha da OC.' : '<b style="color:#15803D">A nota confere com o pedido.</b>')+'</div>'
          + '<table style="font-size:11px;width:100%"><thead><tr><th>Peça</th><th class="r">Pedido</th><th class="r">Nesta nota</th><th class="r">Já entrou</th><th class="r">Preço OC</th><th class="r">Preço nota</th><th>Situação</th></tr></thead><tbody>'
-         + (c.linhas||[]).map(l => '<tr><td><b>'+_esc(l.codigo)+'</b> <span class="muted">'+_esc(l.descricao||'')+'</span></td><td class="r mono">'+n(l.pedido)+'</td><td class="r mono">'+n(l.nesta_nota)+'</td><td class="r mono">'+n(l.lancado)+'</td><td class="r mono">'+m(l.preco_oc)+'</td><td class="r mono">'+m(l.preco_nf)+'</td><td'+(l.situacao==='ok'&&!l.preco_diferente?'':' style="font-weight:700"')+'>'+_esc(sit(l))+'</td></tr>').join('')
+         + (c.linhas||[]).map(l => '<tr><td><b>'+_esc(l.codigo)+'</b> <span class="muted">'+_esc(l.descricao||'')+'</span></td><td class="r mono">'+n(l.pedido)+'</td><td class="r mono">'+n(l.nesta_nota)+'</td><td class="r mono">'+n(l.lancado)+'</td><td class="r mono">'+m(l.preco_oc)+'</td><td class="r mono">'+m(l.preco_nf)+'</td><td'+((l.situacao==='ok'||l.situacao==='aguardando')&&!l.preco_diferente?'':' style="font-weight:700"')+'>'+_esc(sit(l))+'</td></tr>').join('')
          + '</tbody></table>')
     + '<div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn p" id="ent-oc-res-ok">OK</button></div></div>';
   b.style.display = 'flex';
@@ -10526,35 +10530,98 @@ async function equipDocExcluirOT(docId){ if (!confirm('Remover este documento?')
    (11/12/2026) A conferência NÃO lança mais estoque. Uma porta só: Entrada por documento. Esta lista mostra o que o
    Compras marcou como chegado; "Dar entrada" abre a Entrada por documento já com a OC puxada, e a pendência é baixada
    sozinha quando a nota é lançada. */
+// (16/12/2026) Receber agrupado: uma linha por ordem de compra; o clique abre os itens. Em cada OC a pessoa
+// confirma o que chegou (caixa "Chegou", já marcada) e dá entrada só do que marcou; o desmarcado continua
+// aguardando na mesma OC. Antes eram linhas soltas, uma por item (pedido da Edvania).
+let _rcbRows = [], _rcbSt = 'pendente', _rcbAbertas = new Set();
+const _rcbChave = r => String(r.oc_id || r.oc_numero || ('s' + r.id));
 async function recebimentosJanela(st){
   st = st || 'pendente';
   let rows;
   try { rows = await mntFetch('/manutencao/api/recebimentos?status='+st); }
-  catch(e){ mostrarToast('\u274c '+e.message,'warn'); return; }
-  const dd = v => v ? _fmtData(v) : '\u2014';
+  catch(e){ mostrarToast('❌ '+e.message,'warn'); return; }
+  _rcbRows = rows; _rcbSt = st;
+  const dd = v => v ? _fmtData(v) : '—';
   const n = v => (parseFloat(v)||0).toLocaleString('pt-BR');
+  const m = v => (parseFloat(v)||0).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
   const nomes = {pendente:'chegou, falta lançar a nota', conferida:'nota lançada', rejeitada:'removido da lista sem nota (não chegou, errado…)'};
+  const grupos = []; const idx = {};
+  rows.forEach(r => { const k = _rcbChave(r); if (!(k in idx)){ idx[k] = grupos.length; grupos.push({k, itens: []}); } grupos[idx[k]].itens.push(r); });
+  if (grupos.length === 1) _rcbAbertas.add(grupos[0].k);
   document.querySelector('#eq-ficha .modal').classList.add('larga');
-  let ocAnt = null;
-  document.getElementById('eq-ficha-corpo').innerHTML =
-    '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:14px;color:#1A2A5E">\ud83d\udce5 Receber \u2014 peças de OC</b><span style="cursor:pointer;font-size:18px" onclick="document.getElementById(\'eq-ficha\').classList.remove(\'show\')">\u2715</span></div>'
-    + '<div style="display:flex;gap:8px;margin:8px 0;align-items:center;font-size:11px"><label>Situa\u00e7\u00e3o <select onchange="recebimentosJanela(this.value)">'+['pendente','conferida','rejeitada'].map(x=>'<option value="'+x+'"'+(x===st?' selected':'')+'>'+nomes[x]+'</option>').join('')+'</select></label>'
-    + '<span class="muted">O saldo só sobe pela Entrada por documento. <b>Dar entrada</b> abre a nota já com os itens da OC; ao confirmar, a nota é comparada com o pedido e a pendência sai desta lista. Nota que já foi lançada por fora aparece marcada em verde: use <b>Remover da lista</b> (o saldo não muda).</span></div>'
-    + '<div style="max-height:420px;overflow:auto"><table style="font-size:11px"><thead><tr><th>OC</th><th>Chegou em</th><th>Item</th><th>Fornecedor</th><th>NF</th><th class="r">Qtd</th><th class="r">Preço OC</th><th>OT</th>'+(st==='pendente'?'<th></th>':'<th>Quem/quando</th><th>Obs.</th>')+'</tr></thead><tbody>'
-    + (rows.length ? rows.map(r => { const primeira = r.oc_numero !== ocAnt; ocAnt = r.oc_numero;
-        // (11/12/2026) nota já lançada por fora (sem informar a OC): avisa na linha e oferece remover da lista os itens da OC de uma vez, sem mexer no saldo. (14/12/2026) o botão diz "Remover da lista": "baixar", em estoque, é dar saída
-        const jaN = rows.filter(x => x.oc_id === r.oc_id && x.ja_lancada).length, totN = rows.filter(x => x.oc_id === r.oc_id).length;
-        const ja = r.ja_lancada ? '<div style="color:#15803D;font-size:10px">já entrou no estoque — '+_esc(r.ja_lancada.documento)+(r.ja_lancada.quando?' em '+dd(r.ja_lancada.quando):'')+'</div>' : '';
-        return '<tr><td class="bold">'+_esc(r.oc_numero||'')+'</td><td>'+dd(r.criado_em)+'</td><td><b>'+_esc(r.peca_codigo)+'</b> <span class="muted">'+_esc(r.peca_descricao||'')+'</span>'+ja+'</td><td>'+_esc(r.fornecedor_nome||'')+'</td><td>'+_esc(r.nf_numero||'')+'</td><td class="r mono">'+n(r.quantidade)+' '+_esc(r.unidade||'')+'</td><td class="r mono">'+(r.custo_unitario!=null?n(r.custo_unitario):'')+'</td><td>'+_esc(r.ot_numero||'')+'</td>'
-        + (st==='pendente'
-           ? '<td style="white-space:nowrap;text-align:right">'
-             + (primeira && jaN ? '<button class="btn p" onclick="recebimentoBaixarLancadas(\''+r.oc_id+'\','+jaN+')" title="A nota destes itens já foi lançada no estoque. Remove da lista sem mexer no saldo.">\u2714 Remover '+(jaN>1?'os '+jaN+' já lançados':'o já lançado')+'</button> ' : '')
-             + (primeira && r.oc_numero && jaN < totN ? '<button class="btn'+(jaN?'':' p')+'" data-oc="'+_esc(r.oc_numero)+'" onclick="recebimentoDarEntrada(this.dataset.oc)">\ud83d\udce5 Dar entrada</button> ' : '')
-             + '<button class="btn" onclick="recebimentoRejeitar(\''+r.id+'\')" title="Remover este item da lista sem lançar nota: não chegou, peça errada, avariada ou já lançada em outra nota. Não mexe no saldo.">\u2715 Remover da lista</button></td>'
-           : '<td>'+_esc(r.conferido_por_nome||'')+' \u00b7 '+dd(r.conferido_em)+'</td><td>'+_esc(r.observacao||'')+'</td>')
-        + '</tr>'; }).join('')
-      : '<tr><td colspan="10" class="muted" style="padding:10px">Nada aqui.</td></tr>') + '</tbody></table></div>';
+  const css = '<style>.rcb-oc{cursor:pointer}.rcb-oc:hover td{background:#F0F4FF}.rcb-oc td{padding:8px 6px;border-top:1px solid #E2E8F0;font-size:12px}'
+    + '.rcb-det>td{padding:0 6px 12px 30px;background:#F8FAFC}.rcb-det table{font-size:11px;width:100%}.rcb-det th{background:none;color:#64748B;font-weight:600}'
+    + '.rcb-seta{display:inline-block;width:14px;color:#64748B}.rcb-ja{color:#15803D;font-size:10px}.rcb-ac{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:11px}</style>';
+  document.getElementById('eq-ficha-corpo').innerHTML = css
+    + '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:14px;color:#1A2A5E">📥 Receber — ordens de compra</b><span style="cursor:pointer;font-size:18px" onclick="document.getElementById(\'eq-ficha\').classList.remove(\'show\')">✕</span></div>'
+    + '<div style="display:flex;gap:8px;margin:8px 0;align-items:center;font-size:11px"><label>Situação <select onchange="_rcbAbertas.clear();recebimentosJanela(this.value)">'+['pendente','conferida','rejeitada'].map(x=>'<option value="'+x+'"'+(x===st?' selected':'')+'>'+nomes[x]+'</option>').join('')+'</select></label>'
+    + (st==='pendente' ? '<span class="muted">Clique na OC para ver os itens. Desmarque o que ainda não chegou e use <b>Dar entrada</b>: a nota abre só com os itens marcados e o saldo sobe ao confirmar. O que ficou desmarcado continua aguardando na OC.</span>' : '')+'</div>'
+    + '<div style="max-height:440px;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th>OC</th><th>Fornecedor</th><th>Chegou em</th><th>Itens</th><th class="r">'+(st==='pendente'?'Valor a lançar':'Valor')+'</th><th>OT</th></tr></thead><tbody>'
+    + (grupos.length ? grupos.map(g => {
+        const it = g.itens, p = it[0], aberta = _rcbAbertas.has(g.k);
+        const ja = it.filter(x => x.ja_lancada).length, falta = it.length - ja;
+        const valor = it.filter(x => !x.ja_lancada).reduce((a,x) => a + (parseFloat(x.quantidade)||0) * (parseFloat(x.custo_unitario)||0), 0);
+        const chegou = it.map(x => x.criado_em).filter(Boolean).sort().pop();
+        const ots = [...new Set(it.map(x => x.ot_numero).filter(Boolean))].join(', ');
+        const resumo = st==='pendente' ? (falta ? falta+' a lançar' : '') + (ja ? (falta?' · ':'')+'<span style="color:#15803D">'+ja+' já no estoque</span>' : '') : it.length+(it.length>1?' itens':' item');
+        const cab = '<tr class="rcb-oc" data-k="'+_esc(g.k)+'" onclick="rcbAlternar(this)"><td class="bold"><span class="rcb-seta">'+(aberta?'▾':'▸')+'</span>'+_esc(p.oc_numero||'sem OC')+'</td><td>'+_esc(p.fornecedor_nome||'—')+'</td><td>'+dd(chegou)+'</td><td>'+resumo+'</td><td class="r mono">'+m(valor)+'</td><td>'+_esc(ots)+'</td></tr>';
+        const linhas = it.map(r => '<tr data-id="'+r.id+'" data-cod="'+_esc(r.peca_codigo)+'"'+(r.ja_lancada?' data-ja="1"':'')+'>'
+          + (st==='pendente' ? '<td style="width:52px">'+(r.ja_lancada ? '' : '<input type="checkbox" class="rcb-ck" checked onchange="rcbContar(this)" title="Desmarque se este item ainda não chegou">')+'</td>' : '')
+          + '<td><b>'+_esc(r.peca_codigo)+'</b> <span class="muted">'+_esc(r.peca_descricao||'')+'</span>'+(r.ja_lancada ? '<div class="rcb-ja">já entrou no estoque — '+_esc(r.ja_lancada.documento)+(r.ja_lancada.quando?' em '+dd(r.ja_lancada.quando):'')+'</div>' : '')+'</td>'
+          + '<td>'+_esc(r.nf_numero||'')+'</td><td class="r mono">'+n(r.quantidade)+' '+_esc(r.unidade||'')+'</td><td class="r mono">'+(r.custo_unitario!=null?m(r.custo_unitario):'')+'</td>'
+          + (st==='pendente' ? '' : '<td>'+_esc(r.conferido_por_nome||'')+' · '+dd(r.conferido_em)+'</td><td>'+_esc(r.observacao||'')+'</td>')+'</tr>').join('');
+        const acoes = st!=='pendente' ? '' : '<div class="rcb-ac">'
+          + (falta && p.oc_numero ? '<button class="btn p rcb-b-ent" data-oc="'+_esc(p.oc_numero)+'" onclick="rcbDarEntrada(this)">📥 Dar entrada</button>' : '')
+          + (falta ? '<button class="btn rcb-b-rem" onclick="rcbRemover(this)" title="Tira da lista os itens marcados sem lançar nota (peça errada, avariada, cancelada…). Pede o motivo. Não mexe no saldo.">✕ Remover da lista…</button>' : '')
+          + (ja ? '<button class="btn" onclick="recebimentoBaixarLancadas(\''+(p.oc_id||'')+'\','+ja+')" title="A nota destes itens já foi lançada no estoque. Remove da lista sem mexer no saldo.">✔ Remover '+(ja>1?'os '+ja+' já lançados':'o já lançado')+'</button>' : '')
+          + '<span class="muted rcb-info"></span></div>';
+        return cab + '<tr class="rcb-det" data-k="'+_esc(g.k)+'"'+(aberta?'':' style="display:none"')+'><td colspan="6"><table><thead><tr>'+(st==='pendente'?'<th>Chegou</th>':'')+'<th>Item</th><th>NF</th><th class="r">Qtd</th><th class="r">Preço OC</th>'+(st==='pendente'?'':'<th>Quem/quando</th><th>Obs.</th>')+'</tr></thead><tbody>'+linhas+'</tbody></table>'+acoes+'</td></tr>';
+      }).join('')
+      : '<tr><td colspan="6" class="muted" style="padding:10px">Nada aqui.</td></tr>') + '</tbody></table></div>';
+  document.querySelectorAll('#eq-ficha-corpo .rcb-det').forEach(d => rcbContar(d));
   document.getElementById('eq-ficha').classList.add('show');
+}
+function rcbAlternar(tr){
+  const k = tr.dataset.k, det = [...document.querySelectorAll('#eq-ficha-corpo .rcb-det')].find(d => d.dataset.k === k); if (!det) return;
+  const abrir = det.style.display === 'none';
+  det.style.display = abrir ? '' : 'none'; tr.querySelector('.rcb-seta').textContent = abrir ? '▾' : '▸';
+  if (abrir) _rcbAbertas.add(k); else _rcbAbertas.delete(k);
+}
+// atualiza os rótulos dos botões da OC conforme as caixas marcadas
+function rcbContar(el){
+  const det = el.closest ? el.closest('.rcb-det') : el; if (!det) return;
+  const cks = [...det.querySelectorAll('.rcb-ck')]; if (!cks.length) return;
+  const marc = cks.filter(c => c.checked).length, fora = cks.length - marc;
+  const be = det.querySelector('.rcb-b-ent'), br = det.querySelector('.rcb-b-rem'), info = det.querySelector('.rcb-info');
+  if (be){ be.textContent = '📥 Dar entrada ' + (marc === 1 ? 'do item marcado' : 'dos '+marc+' marcados'); be.disabled = !marc; }
+  if (br) br.disabled = !marc;
+  if (info) info.textContent = fora ? fora + (fora > 1 ? ' desmarcados continuam aguardando' : ' desmarcado continua aguardando') : '';
+}
+// abre a Entrada por documento com a OC informada e só os itens marcados; os desmarcados seguem aguardando
+async function rcbDarEntrada(bt){
+  const det = bt.closest('.rcb-det'), oc = bt.dataset.oc;
+  const linhas = [...det.querySelectorAll('tbody tr[data-cod]')].filter(t => !t.dataset.ja);
+  const marc = linhas.filter(t => t.querySelector('.rcb-ck').checked).map(t => t.dataset.cod);
+  const fora = linhas.filter(t => !t.querySelector('.rcb-ck').checked).map(t => t.dataset.cod).filter(c => !marc.includes(c));
+  if (!marc.length){ mostrarToast('Marque ao menos um item que chegou','warn'); return; }
+  document.getElementById('eq-ficha').classList.remove('show');
+  await entradaAbrir();
+  _entOCMarc = { oc, so: new Set(marc), ag: fora };
+  document.getElementById('ent-oc').value = oc;
+  await entradaOC(true);
+}
+async function rcbRemover(bt){
+  const det = bt.closest('.rcb-det');
+  const ids = [...det.querySelectorAll('tbody tr[data-id]')].filter(t => { const c = t.querySelector('.rcb-ck'); return c && c.checked; }).map(t => t.dataset.id);
+  if (!ids.length){ mostrarToast('Marque os itens a remover','warn'); return; }
+  const mo = prompt('Remover da lista '+ids.length+' item(ns) marcado(s), sem lançar nota. O saldo NÃO muda.\n\nQual o motivo? (peça errada, avariada, cancelada, já lançada em outra nota):'); if (!mo || !mo.trim()) return;
+  let ok = 0; const erros = [];
+  for (const id of ids){
+    try { await mntFetch('/manutencao/api/recebimentos/'+id+'/rejeitar', {method:'POST', body: JSON.stringify({motivo: mo.trim()})}); ok++; }
+    catch(e){ erros.push(e.message); }
+  }
+  mostrarToast((ok ? '✅ '+ok+' item(ns) removido(s) da lista' : '') + (erros.length ? ' ❌ '+erros.length+' não removido(s): '+erros[0] : ''), erros.length ? 'warn' : 'ok');
+  _almRecebT = 0; recebimentosJanela('pendente'); if (typeof montarNavAlm === 'function') montarNavAlm();
 }
 // (11/12/2026) a nota já tinha sido lançada sem informar a OC: tira os itens da lista e liga a entrada à OC. Não mexe no saldo.
 async function recebimentoBaixarLancadas(ocId, n){
@@ -10564,18 +10631,6 @@ async function recebimentoBaixarLancadas(ocId, n){
     mostrarToast('\u2705 '+r.baixadas+' item(ns) removido(s) da lista'+(r.ficaram?' \u00b7 '+r.ficaram+' continuam na lista (sem nota lançada)':''), 'ok');
     _almRecebT = 0; recebimentosJanela('pendente'); montarNavAlm && montarNavAlm();
   } catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
-}
-// abre a Entrada por documento com a OC informada e os itens do pedido já puxados
-async function recebimentoDarEntrada(ocNumero){
-  document.getElementById('eq-ficha').classList.remove('show');
-  await entradaAbrir();
-  document.getElementById('ent-oc').value = ocNumero;
-  await entradaOC(true);
-}
-async function recebimentoRejeitar(id){
-  const m = prompt('Remover da lista sem lan\u00e7ar nota. Qual o motivo? (n\u00e3o chegou, peça errada, avariada, j\u00e1 lan\u00e7ada em outra nota):'); if (!m) return;
-  try { await mntFetch('/manutencao/api/recebimentos/'+id+'/rejeitar', {method:'POST', body: JSON.stringify({motivo: m})}); _almRecebT = 0; recebimentosJanela('pendente'); }
-  catch(e){ mostrarToast('\u274c '+e.message,'warn'); }
 }
 /* ══ ANÁLISE ABC ══ */
 async function anABC(dias){

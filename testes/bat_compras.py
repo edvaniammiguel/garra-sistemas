@@ -166,6 +166,68 @@ def baixar_ja_lancadas():
     igual((it["lancado"], it["falta"]), (2.0, 0.0), "a entrada ficou ligada à OC (nada mais por entrar)")
 
 
+@teste("Compras", "entrega em duas notas: item desmarcado no Receber fica aguardando na OC e não conta como divergência")
+def entrega_em_duas_notas():
+    status(chamar("admin", "POST", "/manutencao/api/pecas", {"codigo": COD + ".Y", "descricao": "BAT item da segunda nota", "unidade": "UN"}), 200, "criar 2ª peça")
+    p2 = sql1("select id::text as id from manutencao.pecas where codigo=$1", COD + ".Y")["id"]
+    oc = status(chamar("admin", "POST", "/compras/api/ocs", {
+        "setor_codigo": EST["setor"], "fornecedor_id": EST["forn"][0], "almoxarifado_codigo": EST["alm"], "observacao": "BAT OC duas notas",
+        "itens": [{"peca_id": EST["peca"], "descricao": "BAT correia de teste", "quantidade": 2, "unidade": "UN", "valor_unit": 25.0},
+                  {"peca_id": p2, "descricao": "BAT item da segunda nota", "quantidade": 1, "unidade": "UN", "valor_unit": 10.0}]}), 200, "criar OC 5")
+    oid, numero = oc["id"], oc["numero"]
+    r = status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/solicitar", {}), 200, "solicitar")
+    if r.get("status") != "aprovada":
+        status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/aprovar", {}), 200, "aprovar")
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/enviar", {}), 200, "enviar")
+    itens = _oc(oid)["itens"]
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/receber", {"itens": [{"item_id": i["id"], "qtd_recebida": float(i["quantidade"])} for i in itens]}), 200, "marcar recebida no Compras")
+    pend = lambda: sorted(x["peca_codigo"] for x in status(chamar("admin", "GET", "/manutencao/api/recebimentos"), 200, "lista Receber") if x["oc_id"] == oid)
+    igual(pend(), sorted([COD, COD + ".Y"]), "os dois itens aguardam a nota")
+    # 1ª nota: só o item marcado; o outro foi desmarcado no Receber ("ainda não chegou")
+    r = status(_entrada("BAT-NF5-" + TAG, [{"peca": COD, "quantidade": 2, "custo_unitario": 25}], 50, oc=numero, extra={"oc_aguardando": [COD + ".Y", COD]}), 200, "lançar a 1ª nota")
+    c = r["oc_conferencia"]
+    igual(sorted((l["codigo"], l["situacao"]) for l in c["linhas"]), [(COD, "ok"), (COD + ".Y", "aguardando")], "linhas da conferência")
+    igual(c["divergencias"], 0, "item aguardando não é divergência")
+    igual(pend(), [COD + ".Y"], "o desmarcado continua na lista da mesma OC")
+    # 2ª nota: chega o que faltava
+    r = status(_entrada("BAT-NF6-" + TAG, [{"peca": COD + ".Y", "quantidade": 1, "custo_unitario": 10}], 10, oc=numero), 200, "lançar a 2ª nota")
+    igual([l["situacao"] for l in r["oc_conferencia"]["linhas"] if l["codigo"] == COD + ".Y"], ["ok"], "segunda nota confere")
+    igual(pend(), [], "a OC saiu da lista")
+    sql("update manutencao.pecas set ativo=false where codigo=$1", COD + ".Y")
+
+
+@teste("Compras", "sem a marcação de 'aguardando', item da OC que faltou na nota continua apontado como 'não veio'")
+def sem_marcacao_continua_nao_veio():
+    status(chamar("admin", "POST", "/manutencao/api/pecas", {"codigo": COD + ".Z", "descricao": "BAT item que faltou", "unidade": "UN"}), 200, "criar peça")
+    p3 = sql1("select id::text as id from manutencao.pecas where codigo=$1", COD + ".Z")["id"]
+    oc = status(chamar("admin", "POST", "/compras/api/ocs", {
+        "setor_codigo": EST["setor"], "fornecedor_id": EST["forn"][0], "almoxarifado_codigo": EST["alm"], "observacao": "BAT OC faltou item",
+        "itens": [{"peca_id": EST["peca"], "descricao": "BAT correia de teste", "quantidade": 1, "unidade": "UN", "valor_unit": 25.0},
+                  {"peca_id": p3, "descricao": "BAT item que faltou", "quantidade": 1, "unidade": "UN", "valor_unit": 10.0}]}), 200, "criar OC 6")
+    oid, numero = oc["id"], oc["numero"]
+    r = status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/solicitar", {}), 200, "solicitar")
+    if r.get("status") != "aprovada":
+        status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/aprovar", {}), 200, "aprovar")
+    status(chamar("admin", "POST", f"/compras/api/ocs/{oid}/enviar", {}), 200, "enviar")
+    r = status(_entrada("BAT-NF7-" + TAG, [{"peca": COD, "quantidade": 1, "custo_unitario": 25}], 25, oc=numero), 200, "lançar a nota sem o segundo item")
+    c = r["oc_conferencia"]
+    igual(sorted((l["codigo"], l["situacao"]) for l in c["linhas"]), [(COD, "ok"), (COD + ".Z", "nao_veio")], "linhas da conferência")
+    igual(c["divergencias"], 1, "o que faltou sem aviso é divergência")
+    sql("update manutencao.pecas set ativo=false where codigo=$1", COD + ".Z")
+
+
+@teste("Estrutura", "Receber mostra uma linha por ordem de compra, com os itens dentro e a marcação do que chegou")
+def receber_agrupado_por_oc():
+    import os
+    tela = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "manutencao", "static", "manutencao.html"), encoding="utf-8").read()
+    corpo = tela.split("async function recebimentosJanela(st){")[1].split("function rcbAlternar")[0]
+    for trecho in ('class="rcb-oc"', 'class="rcb-det"', 'class="rcb-ck"', "rcbDarEntrada(this)", "rcbRemover(this)"):
+        assert trecho in corpo, "janela Receber sem " + trecho
+    assert "oc_aguardando" in tela, "a Entrada não informa os itens que ainda não chegaram"
+    assert "recebimentoRejeitar(" not in tela and "recebimentoDarEntrada(" not in tela, "sobrou botão por item solto"
+    assert "new Set(r.map(x => x.oc_id" in tela, "o contador do menu Receber ainda conta itens em vez de OCs"
+
+
 @teste("Compras", "OC da Manutenção: quem não é da Manutenção não registra o recebimento, nem tendo visão geral do Compras")
 def so_manutencao_recebe():
     oc = status(chamar("admin", "POST", "/compras/api/ocs", {

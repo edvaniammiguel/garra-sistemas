@@ -6169,14 +6169,23 @@ async def _oc_conferir_entrada(oc, d, res, payload):
             diverg.append(f"{cod} veio a mais (entrou {g['lancado']:g}, pedido {g['pedido']:g})")
         if preco_dif:
             diverg.append(f"{cod} preço R$ {preco_nf:.2f} (OC R$ {g['preco']:.2f})")
+    # (16/12/2026) entrega em mais de uma nota: no Receber a pessoa desmarca o que ainda não chegou. Esses itens
+    # continuam aguardando na OC e NÃO contam como divergência ("não veio" fica para o que ela disse que chegou)
+    aguardando = {str(c or "").strip() for c in (d.get("oc_aguardando") or [])} - set(nota.keys())
+    espera = []
     for g in por.values():
         if g["codigo"] not in nota and g["falta"] > 0:
+            ag = g["codigo"] in aguardando
             linhas.append({"codigo": g["codigo"], "descricao": g["descricao"], "pedido": g["pedido"], "nesta_nota": 0, "lancado": g["lancado"],
-                           "falta": g["falta"], "preco_oc": g["preco"], "preco_nf": None, "situacao": "nao_veio"})
-            diverg.append(f"{g['codigo']} não veio nesta nota (faltam {g['falta']:g})")
+                           "falta": g["falta"], "preco_oc": g["preco"], "preco_nf": None, "situacao": "aguardando" if ag else "nao_veio"})
+            if ag:
+                espera.append(g["codigo"])
+            else:
+                diverg.append(f"{g['codigo']} não veio nesta nota (faltam {g['falta']:g})")
     n_ok = sum(1 for l in linhas if l["situacao"] == "ok" and not l.get("preco_diferente"))
     resumo = (f"Nota {res.get('documento') or ''} lançada em Materiais (R$ {float(res.get('total') or 0):.2f}) e conferida com a OC: "
-              f"{n_ok} item(ns) conforme o pedido" + ("; divergências: " + "; ".join(diverg) if diverg else "; sem divergência"))[:1900]
+              f"{n_ok} item(ns) conforme o pedido" + ("; divergências: " + "; ".join(diverg) if diverg else "; sem divergência")
+              + ("; ainda aguardando chegar: " + ", ".join(espera) if espera else ""))[:1900]
     rec = await _cp.receber_pela_entrada(oc["id"], receber, (d.get("documento_numero") or "").strip() or None, uid, resumo) or {}
     # a OT que esperava a peça fica sabendo; a referência de preço da peça passa a ser o preço PAGO na nota
     ot_ag = None
