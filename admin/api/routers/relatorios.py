@@ -416,36 +416,93 @@ COL_AVARIAS = [("sintoma", "Sintoma", "txt"), ("sintoma_nome", "Descrição", "t
 
 
 # ═════════════════════════════ PREVENTIVAS ════════════════════════════════
-_PREV_PT = {"ok": "Em dia", "a_vencer": "A vencer", "vencida": "Vencida", "programada": "OT programada", "sem_base": "Sem baseline", "sem_periodo": "Sem período"}
+_PREV_PT = {"ok": "Em dia", "a_vencer": "A vencer", "vencida": "Vencida", "programada": "Programada", "sem_base": "Sem baseline", "sem_periodo": "Sem período"}
+_PREV_ORDEM = {"Vencida": 0, "A vencer": 1, "Programada": 2, "Em dia": 3, "Sem baseline": 4, "Sem período": 5}
 
 
 async def rel_aderencia_fmp(F):
+    """(14/12/2026) A OT programada NÃO esconde mais o vencimento. Pelo encadeamento, toda FMP com última execução
+    tem sempre uma OT programada; o relatório mostrava todas como "OT programada" e a lista "Preventivas vencidas e
+    a vencer" saía vazia mesmo com OTs preventivas atrasadas (EH-39 em 14/12/2026: quatro revisões vencidas, zero
+    linha). Agora a situação da FMP com OT programada vem da programação da própria OT (data ou leitura, a mesma
+    régua do semáforo): Vencida, A vencer ou Programada. Entram também as OTs preventivas programadas que não estão
+    ligadas a uma FMP ativa (OTs migradas), para a lista não ter buraco."""
+    from routers.manutencao import _vencimento_ot
     prev = await _calcular_previsoes()
-    eqs = {str(r["id"]): r for r in await ajard_query("SELECT id, codigo, sistema_codigo FROM operacional.equipamentos WHERE ativo = true")}
+    eqs = {str(r["id"]): r for r in await ajard_query(
+        "SELECT id, codigo, sistema_codigo, horimetro_atual, km_atual, medicao FROM operacional.equipamentos WHERE ativo = true")}
     hoje = _hoje()
-    out = []
+
+    def _cabe(e):
+        if F.sistema and not ((e["sistema_codigo"] or "") == F.sistema or (e["sistema_codigo"] or "").startswith(F.sistema + ".")):
+            return False
+        return not (F.equipamento_id and str(e["id"]) != F.equipamento_id)
+
+    def _data(v):
+        if not v:
+            return None
+        if isinstance(v, _date):
+            return v
+        try:
+            return _date.fromisoformat(str(v)[:10])
+        except ValueError:
+            return None
+
+    def _pela_ot(dp, hp, atual, unidade):
+        """Situação e atraso pela programação da OT."""
+        v = _vencimento_ot(dp, hp, atual, hoje, unidade)
+        if v and v.get("nivel") == 0:
+            return "Vencida", ((hoje - dp).days if dp and dp < hoje else None)
+        if v and v.get("nivel") == 1:
+            return "A vencer", None
+        return "Programada", None
+
+    out, ots_vistas = [], set()
     for it in prev["itens"]:
         e = eqs.get(it["equipamento_id"])
-        if not e:
+        if not e or not _cabe(e):
             continue
-        if F.sistema and not ((e["sistema_codigo"] or "") == F.sistema or (e["sistema_codigo"] or "").startswith(F.sistema + ".")):
-            continue
-        if F.equipamento_id and str(e["id"]) != F.equipamento_id:
-            continue
-        prox = it.get("proxima_data")
-        atraso = 0
-        if it["status"] == "vencida" and prox:
-            try:
-                atraso = (hoje - _date.fromisoformat(prox)).days
-            except ValueError:
-                atraso = 0
+        ot = it.get("ot") if isinstance(it.get("ot"), dict) else None
+        if ot:
+            ots_vistas.add(str(ot.get("id")))
+        prox, alvo = it.get("proxima_data"), it.get("leitura_alvo")
+        situacao, atraso = _PREV_PT.get(it["status"], it["status"]), None
+        if it["status"] == "programada" and ot:
+            dp, hp = _data(ot.get("data_prevista")), ot.get("horimetro_previsto")
+            situacao, atraso = _pela_ot(dp, hp, it.get("leitura_atual"), it.get("unidade") or "h")
+            prox = dp.isoformat() if dp else prox     # a programação da OT manda (pode ter sido alterada à mão)
+            alvo = hp if hp is not None else alvo
+        elif it["status"] == "vencida" and prox:
+            d = _data(prox)
+            atraso = (hoje - d).days if d and d < hoje else None
         out.append({"objeto": e["codigo"], "sistema": e["sistema_codigo"], "fmp": it["plano_codigo"], "descricao": it["plano_descricao"],
                     "periodicidade": f"{it['periodo_qtd']:g} {it['periodo'] or ''}".strip() if it.get("periodo_qtd") is not None else (it.get("periodo") or ""),
                     "modo": "calendário" if it.get("modo") == "calendario" else ("registro" if it.get("modo") else ""),
                     "ultima": it.get("ultima_data"), "ultima_leitura": it.get("ultima_leitura"),
-                    "proxima": prox, "leitura_alvo": it.get("leitura_alvo"), "leitura_atual": it.get("leitura_atual"),
-                    "situacao": _PREV_PT.get(it["status"], it["status"]), "atraso": atraso if atraso > 0 else None, "ot": (it.get("ot") or {}).get("numero") if isinstance(it.get("ot"), dict) else (it.get("ot") or "")})
-    # resumo de aderência: em dia + a vencer + programada ÷ (todas com base)
+                    "proxima": prox, "leitura_alvo": alvo, "leitura_atual": it.get("leitura_atual"),
+                    "situacao": situacao, "atraso": atraso if (atraso or 0) > 0 else None, "ot": (ot or {}).get("numero") or ""})
+
+    # OTs preventivas programadas sem FMP ativa por trás (migradas, ou FMP desativada depois)
+    soltas = await ajard_query(
+        """SELECT o.id, o.numero, o.descricao, o.equipamento_id, o.data_prevista, o.horimetro_previsto
+             FROM manutencao.ot o
+            WHERE o.ativo = true AND o.status = 'programada'
+              AND (upper(COALESCE(o.tipo_trabalho,'')) LIKE 'A%%' OR upper(COALESCE(o.tipo_trabalho,'')) LIKE 'B%%' OR o.tipo = 'preventiva')""") or []
+    for o in soltas:
+        if str(o["id"]) in ots_vistas:
+            continue
+        e = eqs.get(str(o["equipamento_id"]))
+        if not e or not _cabe(e):
+            continue
+        km = (e.get("medicao") or "") == "km"
+        atual = float((e["km_atual"] if km else e["horimetro_atual"]) or 0) or None
+        dp = _data(o["data_prevista"])
+        hp = float(o["horimetro_previsto"]) if o["horimetro_previsto"] is not None else None
+        situacao, atraso = _pela_ot(dp, hp, atual, "km" if km else "h")
+        out.append({"objeto": e["codigo"], "sistema": e["sistema_codigo"], "fmp": "", "descricao": o["descricao"], "periodicidade": "",
+                    "modo": "", "ultima": None, "ultima_leitura": None, "proxima": dp.isoformat() if dp else None, "leitura_alvo": hp,
+                    "leitura_atual": atual, "situacao": situacao, "atraso": atraso if (atraso or 0) > 0 else None, "ot": o["numero"]})
+    out.sort(key=lambda l: (_PREV_ORDEM.get(l["situacao"], 9), l["proxima"] or "9999", l["objeto"] or "", l["fmp"] or ""))
     return out
 
 COL_ADERENCIA = [("objeto", "Objeto", "txt"), ("sistema", "Sistema", "txt"), ("fmp", "FMP", "txt"), ("descricao", "Descrição", "txt"),

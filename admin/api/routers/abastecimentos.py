@@ -665,15 +665,34 @@ _PROMPT_NOTA = (
     "texto): o que você escreveria em 'anotacoes' como identificador vai em 'itens'. "
     "(5) Identificador de equipamento é SEMPRE letras+números (CPO36, EH-50, CB 05) ou placa; "
     "nome do cliente (GARRA), do motorista ou do posto NUNCA é identificador. Números no "
-    "padrão brasileiro (1.234,56). Responda SOMENTE JSON válido, sem "
+    "padrão brasileiro (1.234,56). "
+    # (14/12/2026) postos passaram a entregar NOTA FISCAL no lugar do cupom; outros continuam com cupom
+    "TIPO DE DOCUMENTO — o posto pode entregar: CUPOM FISCAL ('tipo_documento':'cupom'); NOTA DE CONSUMIDOR "
+    "NFC-e, tira com QR code ('nfce'); ou NOTA FISCAL ELETRÔNICA em DANFE, inclusive 'DANFE SIMPLIFICADO' "
+    "impresso em tira ('nfe'). Na nota fiscal valem estas regras: (6) 'cupom' é o NÚMERO DA NOTA — o que vem "
+    "depois de 'NF:', 'Nº' ou 'NFC-e nº' (ex.: 'SERIE: 2 NF: 88' → '88'). NUNCA use a CHAVE DE ACESSO (44 "
+    "dígitos em blocos de 4), o PROTOCOLO DE AUTORIZAÇÃO, a SÉRIE, o CNPJ ou o código do item. Se não conseguir "
+    "ler o número da nota, devolva null. (7) 'posto' é SEMPRE o EMITENTE (nome e CNPJ do bloco EMITENTE). "
+    "DESTINATÁRIO, CLIENTE e MOTORISTA são pessoas ou empresas que compraram: NUNCA são o posto nem "
+    "identificador de equipamento. (8) 'data_hora' é a EMISSÃO, não a data do protocolo nem a de impressão. "
+    "(9) 'litros', 'preco_litro' e 'valor_total' vêm da linha do produto (QUANTIDADE, VL UNIT, VL ITEM) e de "
+    "'VALOR TOTAL'. NUNCA use 'Tributos Totais Incidentes', valores de ICMS, 'BASE ICMS', nem frases do rodapé "
+    "como 'R$ 0,3271 por litro'. (10) Em 'DADOS ADICIONAIS' o posto costuma imprimir 'PLACA:' e 'KM:'. Se em "
+    "PLACA vier um código de equipamento (ex.: 'PLACA: RE-045'), use-o como identificador do item. Se 'KM:' "
+    "trouxer só um dígito (ex.: 'KM: 1' ou 'KM: 0'), é preenchimento do posto: devolva leitura null. A leitura "
+    "escrita à caneta (ex.: 'H: 4520') vale mais que a impressa; campo à caneta em branco ('H:') é leitura null. "
+    "(11) Se a nota tiver outros produtos além do combustível (Arla, óleo lubrificante, filtro), 'combustivel', "
+    "'litros' e 'preco_litro' são SÓ do combustível; liste a descrição dos outros em 'outros_itens' e mantenha em "
+    "'valor_total' o total da nota. "
+    "Responda SOMENTE JSON válido, sem "
     "markdown, exatamente com este formato: "
-    '{"posto":{"nome":str|null,"cnpj":str|null},"cupom":str|null,'
+    '{"tipo_documento":"cupom"|"nfce"|"nfe"|null,"posto":{"nome":str|null,"cnpj":str|null},"cupom":str|null,'
     '"data_hora":"dd/mm/aaaa hh:mm"|null,"combustivel":str|null,'
     '"litros":num|null,"preco_litro":num|null,"valor_total":num|null,'
     '"itens":[{"identificador":str,"litros":num|null,"leitura":num|null,'
     '"tipo_leitura":"km"|"horimetro"|null}],'
     '"leitura_painel":{"valor":num|null,"tipo":"km"|"horimetro"|null,"placa":str|null},'
-    '"anotacoes":str|null,"confianca":"alta"|"media"|"baixa"}')
+    '"outros_itens":[str],"anotacoes":str|null,"confianca":"alta"|"media"|"baixa"}')
 
 
 def _json_tolerante(texto):
@@ -753,6 +772,10 @@ def _claude_ler(imagens, texto_livre):
 async def _resolver(extr):
     """Casa a leitura bruta com o banco: equipamentos por identificador/placa,
     posto por CNPJ, combustível por texto. Devolve sugestão pronta pra tela."""
+    # (14/12/2026) nota fiscal no lugar do cupom: descarta o que é claramente errado (chave de acesso como número,
+    # "KM: 1" como leitura) e junta os avisos para a tela — não depende de o modelo acertar
+    from core.nota_posto import limpar_leitura
+    avisos = limpar_leitura(extr)
     frota = await _frota()
     combs = await _combustiveis()
     por_chave, por_placa = {}, {}
@@ -876,6 +899,8 @@ async def _resolver(extr):
         "anotacoes": extr.get("anotacoes"),
         "confianca": extr.get("confianca"),
         "erro": extr.get("_erro"),
+        "tipo_documento": extr.get("tipo_documento"),
+        "avisos": avisos,
     }
 
 
@@ -1135,7 +1160,7 @@ async def _registrar_nota(request, payload):
                 WHERE ativo=true AND fornecedor_id=%s AND numero_cupom=%s LIMIT 1""",
             (fornecedor_id, cupom))
         if dup:
-            raise HTTPException(status_code=409, detail=f"Cupom {cupom} deste posto já foi lançado")
+            raise HTTPException(status_code=409, detail=f"Cupom/nota {cupom} deste posto já foi lançado")
 
     itens, soma = await _validar_itens(itens_in, litros_total)
     data = _dt(n.get("data_hora"))
@@ -1413,7 +1438,7 @@ async def editar_abastecimento(item_id: str, request: Request, payload=Depends(v
                    WHERE ativo=true AND fornecedor_id=%s AND numero_cupom=%s AND id<>%s LIMIT 1""",
                 (forn_final, cupom_final, it["nota_id"]))
             if dup:
-                raise HTTPException(status_code=409, detail=f"Cupom {cupom_final} deste posto já existe em outra nota")
+                raise HTTPException(status_code=409, detail=f"Cupom/nota {cupom_final} deste posto já existe em outro lançamento")
         await ajard_query(
             """UPDATE operacional.abastecimento_notas SET fornecedor_id=%s, numero_cupom=%s, data=%s, combustivel=%s,
                  rubrica=%s, litros_total=%s, preco_litro=%s, valor_total=%s WHERE id=%s""",
@@ -1629,7 +1654,7 @@ input.ruim{border-color:#DC2626;background:#FEF2F2}
       <div style="flex:.8"><label>CNPJ</label><input id="n-cnpj" inputmode="numeric" placeholder="só números"></div>
     </div>
     <div class="row">
-      <div><label>Nº do cupom</label><input id="n-cupom" placeholder="Doc."></div>
+      <div><label>Nº do cupom ou da nota</label><input id="n-cupom" placeholder="Doc." title="Cupom fiscal: o número do cupom. Nota fiscal: o número que vem depois de NF: ou Nº (não é a chave de acesso)."></div>
       <div><label>Data / hora</label><input id="n-data" placeholder="dd/mm/aaaa hh:mm"></div>
     </div>
     <div class="row">
@@ -1770,7 +1795,7 @@ async function ler(){
 function setLido(id,v){ const el=$(id); if(v==null||v==='') return; el.value=(typeof v==='number')?String(v).replace('.',','):v; el.classList.add('lido'); }
 function aplicarSugestao(s){
   mostrarDados();
-  $('confianca').textContent = s.confianca?('· leitura '+s.confianca):'';
+  $('confianca').textContent = ({cupom:'· cupom fiscal ',nfce:'· nota fiscal (NFC-e) ',nfe:'· nota fiscal '}[s.tipo_documento]||'') + (s.confianca?('· leitura '+s.confianca):'');
   if(s.posto){
     if(s.posto.fornecedor_id){ $('n-posto').value=s.posto.fornecedor_id; $('n-posto').classList.add('lido'); mostrar('posto-novo',false); }
     else if(s.posto.nome_lido){ $('n-posto').value='__novo'; mostrar('posto-novo',true); setLido('n-posto-nome',s.posto.nome_lido); setLido('n-cnpj',s.posto.cnpj_lido||''); }
@@ -1789,6 +1814,8 @@ function aplicarSugestao(s){
   if(s.nao_casados&&s.nao_casados.length) flags.push('<div class="flag flag-warn">Não achei na frota: <b>'+s.nao_casados.map(esc).join(', ')+'</b>. Escolha o equipamento na lista.</div>');
   const susp=(s.itens||[]).find(i=>i.leitura_suspeita!=null);
   if(susp) flags.push('<div class="flag flag-warn">O número '+susp.leitura_suspeita+' parece consumo (KM/L), não leitura — digite o KM do odômetro.</div>');
+  // (14/12/2026) nota fiscal no lugar do cupom: o que a leitura descartou ou achou estranho vira aviso para conferir
+  (s.avisos||[]).forEach(a=>flags.push('<div class="flag flag-warn">'+esc(a)+'</div>'));
   if(s.anotacoes) flags.push('<div class="flag flag-info">Anotação lida: '+esc(s.anotacoes)+'</div>');
   $('leitura-flags').innerHTML=flags.join('');
   recalcSoma(); its.forEach(i=>checarLeitura(i.equipamento_id));

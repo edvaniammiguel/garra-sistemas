@@ -115,3 +115,61 @@ def excluir_e_da_gestao_da_manutencao():
         status(chamar("op2", "DELETE", "/operacional/api/abastecimentos/" + b), 200, "Painel de Gestão continua excluindo")
     finally:
         sql("delete from public.permissoes_colaborador where usuario_id=$1::uuid and modulo in ('manutencao','admin_master','abastecimento')", uid)
+
+
+# (14/12/2026) Postos passaram a entregar NOTA FISCAL (DANFE simplificado) no lugar do cupom. A leitura por IA só roda
+# em produção; aqui se testam as travas que não dependem dela (admin/api/core/nota_posto.py), com os números de uma
+# nota real e os nomes trocados por fictícios.
+@teste("Abastecimento", "nota fiscal no lugar do cupom: chave de acesso não vira número, 'KM: 1' não vira leitura, tributo não vira valor")
+def nota_fiscal_travas():
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "admin", "api"))
+    from core.nota_posto import limpar_leitura
+
+    def nota(**troca):
+        base = {"tipo_documento": "nfe", "posto": {"nome": "BAT AUTO POSTO LTDA", "cnpj": "00.000.000/0001-00"}, "cupom": "88",
+                "data_hora": "14/12/2026 07:21", "combustivel": "OLEO DIESEL B S-500", "litros": 112.341, "preco_litro": 6.38, "valor_total": 716.73,
+                "itens": [{"identificador": "RE-045", "litros": None, "leitura": None, "tipo_leitura": None}],
+                "leitura_painel": {"valor": None, "tipo": None, "placa": None}, "outros_itens": [], "anotacoes": "RE-45 H:"}
+        base.update(troca)
+        return base
+
+    boa = nota()
+    igual(limpar_leitura(boa), [], "nota lida certo não gera aviso")
+    igual((boa["cupom"], boa["tipo_documento"]), ("88", "nfe"), "número e tipo preservados")
+
+    n = nota(cupom="3126 1205 8357 0600 0197 5500 2000 0000 8811 1520 1518")
+    av = limpar_leitura(n)
+    igual(n["cupom"], None, "chave de acesso de 44 dígitos não é o número da nota")
+    assert av and "chave de acesso" in av[0], "faltou avisar para digitar o número da nota: " + str(av)
+    n = nota(cupom="131266198408809")
+    limpar_leitura(n)
+    igual(n["cupom"], None, "protocolo de autorização não é o número da nota")
+    n = nota(cupom="NF: 88")
+    limpar_leitura(n)
+    igual(n["cupom"], "88", "'NF: 88' vira 88")
+    n = nota(cupom="012345", tipo_documento="cupom")
+    igual((limpar_leitura(n), n["cupom"]), ([], "012345"), "cupom fiscal comum continua como veio")
+
+    n = nota(itens=[{"identificador": "RE-045", "litros": None, "leitura": 1, "tipo_leitura": "km"}])
+    av = limpar_leitura(n)
+    igual(n["itens"][0]["leitura"], None, "'KM: 1' não é leitura")
+    assert av and "um dígito" in av[0], "faltou pedir a leitura ao colaborador: " + str(av)
+    n = nota(itens=[{"identificador": "RE-045", "litros": None, "leitura": 4520, "tipo_leitura": "horimetro"}])
+    igual((limpar_leitura(n), n["itens"][0]["leitura"]), ([], 4520), "leitura de verdade é mantida")
+    n = nota(leitura_painel={"valor": "0", "tipo": "km", "placa": None})
+    limpar_leitura(n)
+    igual(n["leitura_painel"]["valor"], None, "'KM: 0' do painel lido da nota também é descartado")
+
+    av = limpar_leitura(nota(valor_total=256.58))
+    assert av and "não fecha" in av[0], "valor de tributos no lugar do total precisa de aviso: " + str(av)
+    av = limpar_leitura(nota(outros_itens=["ARLA 32 20L"]))
+    assert av and "ARLA 32 20L" in av[0], "nota com outro produto precisa de aviso: " + str(av)
+    n = nota(tipo_documento="boleto")
+    limpar_leitura(n)
+    igual(n["tipo_documento"], None, "tipo desconhecido não é inventado")
+    # a instrução da leitura fala dos três documentos e das armadilhas da nota fiscal
+    fonte = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "admin", "api", "routers", "abastecimentos.py"), encoding="utf-8").read()
+    for trecho in ("CHAVE DE ACESSO", "EMITENTE", "DANFE SIMPLIFICADO", "'KM: 1'", "outros_itens", "tipo_documento"):
+        assert trecho in fonte, "a instrução da leitura perdeu a regra sobre " + trecho
+
