@@ -1947,8 +1947,12 @@ function showCtxReal(ev, id, tipo, rotulo){
   } else {
     const _st = ((_otsCache||[]).find(x => String(x.id) === String(id)) || {}).status || '';
     const fechada = ['concluida','cancelada'].includes(_st);
+    // (16/12/2026) botão direito marca a OT e oferece Imprimir (ficha da OT)
+    if (!document.querySelector('#ots-tbody tr[data-id="'+id+'"].sel')) { document.querySelectorAll('#ots-tbody tr.sel').forEach(x => x.classList.remove('sel')); const _tr = document.querySelector('#ots-tbody tr[data-id="'+id+'"]'); if (_tr) _tr.classList.add('sel'); }
+    mwSel('ots', id);
     m.innerHTML = hd
       + it('📂','Detalhes + histórico', "verOTReal('"+id+"')")
+      + it('🖨','Imprimir…', "imprimirDialogo('ots')")
       + (fechada
           ? it('↩️','Reabrir…', "mntStatusReal('"+id+"','em_andamento')")
           : (_st === 'aguardando_peca' ? it('▶️','Retomar (Em curso)', "mntStatusReal('"+id+"','em_andamento')")
@@ -2150,7 +2154,7 @@ const _MW = {
     rotulo:'OT',
     novo:'abrirNovaOT()', abrir:"(function(){const i=_mwPrecisa('ots','OT'); if(i) verOTReal(i);})()",
     repetir:"repetirOTMW()", excluir:"(function(){const i=_mwPrecisa('ots','OT'); if(i) mntStatusReal(i,'cancelada');})()",
-    imprimir:"mwImprimir('mod-ots','Ordens de Trabalho')",
+    imprimir:"imprimirDialogo('ots')",
     botoes:[
       ['\ud83d\udc41','Ver',[['\u2705 Todas (limpar filtro)',"limparFiltroOTs()"],['\u25b6\ufe0f Iniciar (Em curso)',"(function(){const i=_mwPrecisa('ots','OT'); if(i) mntStatusReal(i,'em_andamento');})()"],
                               ['\u23f8\ufe0f Aguardando pe\u00e7a',"(function(){const i=_mwPrecisa('ots','OT'); if(i) mntStatusReal(i,'aguardando_peca');})()"],
@@ -2256,6 +2260,7 @@ function _frotaListados(){ return [...document.querySelectorAll('#frota-centro t
 
 // ══ Diálogo genérico "Imprimir" — padrão ManWinWin (escopo × tipo × destino) ══
 // Reutilizável por módulo: cada módulo declara escopos, tipos e o gerador de HTML.
+const _IMP_OT_TIPOS = [['exec','Ficha de execução (sem valores, para o mecânico)'],['completa','Ficha completa (com custos)'],['lista','Lista simples']];
 const _IMP = {
   frota: {
     titulo: 'Imprimir Objetos',
@@ -2264,20 +2269,37 @@ const _IMP = {
     todos: () => _frotaListados(),
     tipos: [['ficha','Ficha do Objeto'],['lista','Lista simples'],['etiqueta','Etiqueta (QR)'],['agrupado','Agrupados por Sistema']],
     gerar: imprimirFrotaHTML
+  },
+  // (16/12/2026) OTs: a tela só imprimia a lista; agora abre o mesmo diálogo, com a ficha de cada OT
+  ots: {
+    titulo: 'Imprimir OT', nome: 'OTs', fem: true,
+    atual: () => { const id = _mwSel.ots; const o = id && (_otsCache||[]).find(x => String(x.id) === String(id)); return o ? { id, rot: o.numero + ' — ' + (o.descricao||'') } : null; },
+    selecionados: () => [...document.querySelectorAll('#ots-tbody tr[data-id].sel')].map(t => t.dataset.id),
+    todos: () => [...document.querySelectorAll('#ots-tbody tr[data-id]')].map(t => t.dataset.id),
+    tipos: _IMP_OT_TIPOS, gerar: imprimirOtsHTML
+  },
+  // janela "Ordens de Trabalho" de um objeto (botão direito do equipamento)
+  otwin: {
+    titulo: 'Imprimir OT', nome: 'OTs', fem: true,
+    atual: () => { const o = _otwin.sel && _otwin.ots.find(x => String(x.id) === String(_otwin.sel)); return o ? { id: o.id, rot: o.numero + ' — ' + (o.descricao||'') } : null; },
+    selecionados: () => [],
+    todos: () => _otwin.ots.filter(o => _otwin.estados.has(o.status)).filter(o => !_otwin.tipos || _otwin.tipos.has(o.tipo_trabalho || '') || (!o.tipo_trabalho && _otwin.tipos.has('_sem'))).map(o => o.id),
+    tipos: _IMP_OT_TIPOS, gerar: imprimirOtsHTML
   }
 };
 function imprimirDialogo(mod){
   const M = _IMP[mod]; if (!M) return;
-  const at = M.atual(), sel = M.selecionados(), tod = M.todos();
+  const at = M.atual(), sel = M.selecionados(), tod = M.todos(); const nm = M.nome || 'Objetos', gen = M.fem ? 'as' : 'os';
+  const varias = sel.length > 1;   // (16/12/2026) marcou várias: o escopo já vem em "seleccionados"
   const r = (name, val, rot, on, dis) => '<label style="display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0;'+(dis?'color:#94A3B8':'color:#1A2A5E')+'"><input type="radio" name="'+name+'" value="'+val+'"'+(on?' checked':'')+(dis?' disabled':'')+'> '+rot+'</label>';
   const html = '<div id="imp-dlg" style="position:fixed;inset:0;background:rgba(10,16,40,.45);z-index:9999;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">'
     + '<div style="background:#fff;border-radius:10px;width:520px;max-width:95vw;box-shadow:0 12px 40px rgba(0,0,0,.3)">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #e3e6f0"><b style="color:#1A2A5E">🖨 '+M.titulo+'</b><button class="btn" onclick="document.getElementById(\'imp-dlg\').remove()">✕</button></div>'
     + '<div style="padding:12px 14px;display:flex;flex-direction:column;gap:12px">'
     + '<fieldset class="ne-fs"><legend>Escopo</legend>'
-    +   r('imp-esc','atual', at ? '<b>'+_esc(at.rot)+'</b>' : 'Registro atual (nenhum selecionado)', !!at, !at)
-    +   r('imp-esc','sel', '<b>'+sel.length+'</b> Objetos seleccionados', !at && sel.length>0, !sel.length)
-    +   r('imp-esc','todos', '<b>'+tod.length+'</b> Objetos listados', !at && !sel.length, !tod.length) + '</fieldset>'
+    +   r('imp-esc','atual', at ? '<b>'+_esc(at.rot)+'</b>' : 'Registro atual (nenhum selecionado)', !!at && !varias, !at)
+    +   r('imp-esc','sel', '<b>'+sel.length+'</b> '+nm+' seleccionad'+gen, varias || (!at && sel.length>0), !sel.length)
+    +   r('imp-esc','todos', '<b>'+tod.length+'</b> '+nm+' listad'+gen, !at && !sel.length, !tod.length) + '</fieldset>'
     + '<fieldset class="ne-fs"><legend>Tipo de relatório</legend>' + M.tipos.map(([v,t],i)=>r('imp-tipo',v,t,i===0)).join('') + '</fieldset>'
     + '<fieldset class="ne-fs"><legend>Destino</legend>' + r('imp-dest','prev','Pré-visualizar (aba nova · também salva PDF)',true) + r('imp-dest','print','Imprimir directo') + '</fieldset>'
     + '</div><div style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid #e3e6f0">'
@@ -2357,6 +2379,120 @@ async function imprimirFrotaHTML(ids, tipo){
   }
   const tit = ({ficha:'Ficha do Objeto',lista:'Lista de Objetos',etiqueta:'Etiquetas',agrupado:'Objetos agrupados por Sistema'})[tipo] || 'Objetos';
   return '<html><head><meta charset="UTF-8"><title>Garra — '+tit+'</title><style>'+_IMP_CSS+'</style></head><body>'+_impCab(tit, detalhes.length)+corpo+'</body></html>';
+}
+
+// ══ (16/12/2026) Impressão da OT — ficha de execução · ficha completa · lista ══
+// Uma ficha por página, com todas as partes da OT. Os dados vêm de uma chamada só
+// (/manutencao/api/ots-impressao). 'exec' não mostra valores; 'completa' mostra custos.
+const _IMP_OT_CSS = '.otf h1{font-size:16px}.otf table{margin-bottom:4px;font-size:11px}.otf .vazio{color:#94A3B8;font-size:10px;padding:2px 0}'
+  + '.otf .kv{grid-template-columns:130px 1fr 130px 1fr}.otf .tar{padding:3px 0;border-bottom:1px dotted #CBD5E1;display:flex;gap:8px}'
+  + '.otf .cx{display:inline-block;width:11px;height:11px;border:1px solid #334155;flex:none;margin-top:1px}'
+  + '.otf .lin{border-bottom:1px solid #94A3B8;height:20px}.otf .ass{display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px;margin-top:26px}'
+  + '.otf .ass div{border-top:1px solid #334155;padding-top:3px;font-size:10px;color:#475569;text-align:center}'
+  + '.otf .sub2{font-weight:700;color:#475569;font-size:10px;margin:6px 0 2px}.otf td.r,.otf th.r{text-align:right}'
+  + '.otf .sec{page-break-after:avoid}.otf tr{page-break-inside:avoid}';
+function _impOtFicha(f, comValor){
+  const o = f.ot || {};
+  const nz = v => (v===null||v===undefined||v==='') ? '—' : _esc(String(v));
+  const dt = v => v ? _fmtData(String(v).slice(0,10)) : '—';
+  const dh = v => { if (!v) return '—'; try { return new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); } catch(e){ return '—'; } };
+  const num = v => (v===null||v===undefined||v==='') ? '—' : Number(v).toLocaleString('pt-BR',{maximumFractionDigits:2});
+  const brl = v => (v===null||v===undefined||v==='') ? '—' : 'R$ '+Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const un = o.equipamento_medicao === 'km' ? 'km' : 'h';
+  const lei = v => (v===null||v===undefined||v==='') ? '—' : num(v)+' '+un;
+  const estado = (MNT_CHIP[o.status] || [0, o.status || '—'])[1];
+  const urg = (MNT_URG[o.prioridade] || [0, o.prioridade || '—'])[1];
+  const sec = t => '<div class="sec">'+t+'</div>';
+  const vazio = t => '<div class="vazio">'+t+'</div>';
+  const tab = (cols, linhas) => '<table><thead><tr>'+cols.map(c => '<th'+(c[1]?' class="r"':'')+'>'+c[0]+'</th>').join('')+'</tr></thead><tbody>'
+    + linhas.map(l => '<tr>'+l.map((v,i) => '<td'+(cols[i][1]?' class="r"':'')+'>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+  const V = (cols, extra) => comValor ? cols.concat(extra) : cols;      // colunas de valor só na ficha completa
+  const viva = !['concluida','cancelada'].includes(o.status);
+  const u = o.ultima_ot;
+  let h = '<div class="ficha otf"><h1>'+nz(o.numero)+' — '+nz(o.descricao)+'</h1>'
+    + '<div class="sub">'+_esc(estado)+' · Tipo '+nz(o.tipo_trabalho)+' · Urgência '+_esc(urg)+(f.fmp ? ' · FMP '+_esc(f.fmp.codigo||'') : '')+'</div>';
+  h += sec('IDENTIFICAÇÃO')+'<div class="kv">'
+    + '<b>Objeto</b><span>'+nz(o.equipamento_codigo)+' — '+nz(o.equipamento_desc)+'</span><b>Sistema</b><span>'+nz(o.sistema_nome || o.sistema_codigo)+'</span>'
+    + '<b>Centro de custo</b><span>'+nz(o.centro_custo_nome || o.centro_custo)+'</span><b>Responsável</b><span>'+nz(o.responsavel_nome)+'</span>'
+    + '<b>Interventor</b><span>'+nz(o.interventor)+'</span><b>Fornecedor</b><span>'+nz(o.fornecedor_nome)+'</span>'
+    + '<b>FMP</b><span>'+(f.fmp ? _esc((f.fmp.codigo||'')+' — '+(f.fmp.descricao||'')) : '—')+'</span><b>Última execução</b><span>'+(u ? _esc(u.numero||'')+' · '+dt(u.data_conclusao)+' · '+lei(u.horimetro_na_abertura) : '—')+'</span>'
+    + '</div>';
+  if (o.pedido) h += '<div class="kv" style="margin-top:3px"><b>Pedido</b><span>'+nz(o.pedido.descricao)+'</span><b>Solicitante</b><span>'+nz(o.pedido.solicitante_nome)+' · '+dh(o.pedido.criado_em)+'</span></div>';
+  h += sec('PROGRAMAÇÃO E EXECUÇÃO')+'<div class="kv">'
+    + '<b>Programada para</b><span>'+dt(o.data_prevista)+'</span><b>Leitura programada</b><span>'+lei(o.horimetro_previsto)+'</span>'
+    + '<b>Data limite</b><span>'+dt(o.data_limite)+'</span><b>Leitura atual do objeto</b><span>'+lei(un==='km' ? o.equipamento_km : o.equipamento_horimetro)+'</span>'
+    + '<b>Abertura</b><span>'+dh(o.data_abertura)+'</span><b>Leitura na abertura</b><span>'+lei(o.horimetro_na_abertura)+'</span>'
+    + '<b>Início</b><span>'+dh(o.data_inicio_real)+'</span><b>Leitura no início</b><span>'+lei(o.horimetro_inicio!=null ? o.horimetro_inicio : o.leitura_inicio)+'</span>'
+    + '<b>Fim</b><span>'+dh(o.data_conclusao)+'</span><b>Leitura no fim</b><span>'+lei(o.horimetro_conclusao)+'</span>'
+    + '<b>Tempo previsto</b><span>'+(o.tdm_previsto!=null ? num(o.tdm_previsto)+' h' : '—')+'</span><b>Horas parada</b><span>'+(o.horas_parada!=null ? num(o.horas_parada)+' h' : '—')+'</span>'
+    + '</div>';
+  if (o.sintoma_codigo || o.causa_codigo || o.observacao_conclusao)
+    h += sec('DIAGNÓSTICO')+'<div class="kv"><b>Sintoma</b><span>'+nz(o.sintoma_codigo)+'</span><b>Causa</b><span>'+nz(o.causa_codigo)+'</span></div>'
+       + (o.observacao_conclusao ? '<div style="margin-top:3px"><b style="color:#475569">Observação: </b>'+_esc(o.observacao_conclusao).replace(/\n/g,'<br>')+'</div>' : '');
+  // tarefas: o planejado vira lista de conferência (caixa para marcar)
+  const plan = ((o.tarefas_planejado || '').trim() || (o.tarefas_planejado_sugerido || '').trim());
+  const tarefas = plan.split(/\r?\n/).map(t => t.replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean);
+  h += sec('TAREFAS PLANEJADAS') + (tarefas.length ? tarefas.map(t => '<div class="tar"><span class="cx"></span><span>'+_esc(t)+'</span></div>').join('') : vazio('Nenhuma tarefa planejada.'));
+  const feito = (o.tarefas_realizado || '').trim();
+  h += sec('TAREFAS REALIZADAS') + (feito ? '<div>'+_esc(feito).replace(/\n/g,'<br>')+'</div>' : (viva ? '<div class="lin"></div><div class="lin"></div><div class="lin"></div>' : vazio('Nada registrado.')));
+  // peças
+  const pp = (f.pecas_previstas && f.pecas_previstas.itens) || [], pr = (f.pecas_realizadas && f.pecas_realizadas.itens) || [];
+  h += sec('PEÇAS E MATERIAIS');
+  h += '<div class="sub2">Planejado'+(f.pecas_previstas && f.pecas_previstas.origem === 'fmp' ? ' (da FMP)' : '')+'</div>'
+    + (pp.length ? tab(V([['Código'],['Descrição'],['Qtd',1],['Un']], [['Custo un.',1],['Total',1]]),
+        pp.map(x => V(['<b>'+nz(x.peca)+'</b>', nz(x.descricao), num(x.qtd), nz(x.un)], [brl(x.custo), x.custo!=null ? brl(Number(x.custo)*Number(x.qtd||0)) : '—']))) : vazio('Nenhuma peça prevista.'));
+  h += '<div class="sub2">Realizado</div>'
+    + (pr.length ? tab(V([['Data'],['Código'],['Descrição'],['Qtd',1],['Un'],['Documento'],['Fornecedor']], [['Custo un.',1],['Total',1]]),
+        pr.map(x => V([dt(x.data), '<b>'+nz(x.peca_codigo)+'</b>', nz(x.peca_descricao)+(x.tipo==='entrada'?' (devolução)':''), num(x.tipo==='entrada' ? -x.quantidade : x.quantidade), nz(x.unidade), nz(x.documento), nz(x.fornecedor_nome)], [brl(x.custo_unitario), brl(x.total)])))
+      : (viva ? '<div class="lin"></div><div class="lin"></div>' : vazio('Nenhuma peça aplicada.')));
+  // mão de obra
+  const mp = f.mo_prevista || [], mr = (f.mo_realizada && f.mo_realizada.itens) || [];
+  h += sec('MÃO DE OBRA');
+  if (mp.length) h += '<div class="sub2">Planejado</div>' + tab(V([['Função'],['Horas',1],['Observação']], [['Custo/h',1],['Total',1]]),
+        mp.map(x => V([nz(x.funcao_nome || x.funcao_codigo), num(x.hh), nz(x.observacao)], [brl(x.custo_hh), (x.custo_hh!=null && x.hh!=null) ? brl(x.custo_hh*x.hh) : '—'])));
+  h += '<div class="sub2">Realizado</div>'
+    + (mr.length ? tab(V([['Data'],['Quem'],['Função'],['Horas',1],['Observação']], [['Custo/h',1],['Total',1]]),
+        mr.map(x => V([dt(x.data), nz(x.nome), nz(x.funcao_nome), num(x.horas), nz(x.observacao)], [brl(x.custo_hora), brl(x.valor)])))
+      : (viva ? '<div class="lin"></div><div class="lin"></div>' : vazio('Nenhuma hora apontada.')));
+  // outros / serviços externos
+  const ou = f.outros || [];
+  if (ou.length) h += sec('SERVIÇOS EXTERNOS E OUTROS') + tab(V([[''],['Data'],['Descrição'],['Fornecedor'],['Documento'],['OC'],['Horas',1]], [['Valor',1]]),
+        ou.map(x => V([x.planejado ? 'Planejado' : 'Realizado', dt(x.data), nz(x.descricao), nz(x.fornecedor_nome), nz(x.documento), nz(x.oc_numero), num(x.horas)], [brl(x.valor)])));
+  const ocs = f.ocs || [];
+  if (ocs.length) h += sec('ORDENS DE COMPRA') + tab(V([['Número'],['Fornecedor'],['Situação'],['Itens']], [['Valor',1]]),
+        ocs.map(x => V(['<b>'+nz(x.numero)+'</b>', nz(x.fornecedor_nome), nz(String(x.status||'').replace(/_/g,' ')), nz(x.itens)], [brl(x.valor_total)])));
+  const ap = o.apontamentos || [];
+  if (ap.length) h += sec('REGISTROS DO MECÂNICO') + tab([['Data'],['Quem'],['Relato'],['Horas',1],['Leitura',1],['Concluído']],
+        ap.map(x => [dh(x.criado_em), nz(x.usuario_nome), nz(x.relato), num(x.horas), num(x.horimetro), x.concluido ? 'Sim' : 'Não']));
+  if (comValor) {
+    const tp = Number((f.pecas_realizadas && f.pecas_realizadas.total) || 0);
+    const tm = mr.reduce((a,x) => a + Number(x.valor || 0), 0);
+    const to = ou.filter(x => !x.planejado).reduce((a,x) => a + Number(x.valor || 0), 0);
+    // o custo total gravado na OT só existe depois do encerramento: antes disso a coluna não aparece
+    const fechado = o.custo_total !== null && o.custo_total !== undefined;
+    h += sec('CUSTOS REALIZADOS') + tab([['Peças e materiais',1],['Mão de obra',1],['Serviços e outros',1],['Soma das linhas',1]].concat(fechado ? [['Custo total da OT',1]] : []),
+        [[brl(tp), brl(tm), brl(to), '<b>'+brl(tp+tm+to)+'</b>'].concat(fechado ? ['<b>'+brl(o.custo_total)+'</b>'] : [])]);
+  } else {
+    h += sec('OBSERVAÇÕES') + '<div class="lin"></div><div class="lin"></div>'
+      + '<div class="ass"><div>Executado por</div><div>Data</div><div>Conferido por</div></div>';
+  }
+  return h + '</div>';
+}
+async function imprimirOtsHTML(ids, tipo){
+  if (tipo === 'lista') {
+    const base = {}; (_otsCache||[]).concat((typeof _otwin !== 'undefined' && _otwin.ots) || []).forEach(o => { base[String(o.id)] = o; });
+    const ots = ids.map(i => base[String(i)]).filter(Boolean);
+    const corpo = '<table><thead><tr><th>OT</th><th>Descrição</th><th>Objeto</th><th>Tipo</th><th>Responsável</th><th>Estado</th><th>Programada</th><th>Fim</th></tr></thead><tbody>'
+      + ots.map(o => '<tr><td><b>'+_esc(o.numero)+'</b></td><td>'+_esc(o.descricao||'')+'</td><td>'+_esc((o.equipamento_codigo||'')+(o.equipamento_desc?' — '+o.equipamento_desc:''))+'</td><td>'+_esc(o.tipo_trabalho||'')+'</td><td>'+_esc(o.interventor_nome||o.responsavel_nome||'')+'</td><td>'+_esc((MNT_CHIP[o.status]||[0,o.status])[1])+'</td><td>'+(o.data_prevista?_fmtData(String(o.data_prevista).slice(0,10)):'—')+'</td><td>'+(o.data_conclusao?_fmtData(String(o.data_conclusao).slice(0,10)):'—')+'</td></tr>').join('')
+      + '</tbody></table>';
+    return '<html><head><meta charset="UTF-8"><title>Garra — Lista de OTs</title><style>'+_IMP_CSS+'</style></head><body>'+_impCab('Lista de Ordens de Trabalho', ots.length)+corpo+'</body></html>';
+  }
+  const r = await mntFetch('/manutencao/api/ots-impressao', {method:'POST', body: JSON.stringify({ids})});
+  const comValor = tipo === 'completa';
+  const tit = comValor ? 'Ficha completa da OT' : 'Ficha de execução da OT';
+  const aviso = r.nao_encontradas ? '<div class="sub" style="color:#B45309">'+r.nao_encontradas+' OT(s) não encontrada(s) e fora desta impressão.</div>' : '';
+  return '<html><head><meta charset="UTF-8"><title>Garra — '+tit+'</title><style>'+_IMP_CSS+_IMP_OT_CSS+'</style></head><body>'
+    + _impCab(tit, (r.itens||[]).length) + aviso + (r.itens||[]).map(f => _impOtFicha(f, comValor)).join('') + '</body></html>';
 }
 function mwImprimir(idArea, titulo){
   const c = document.getElementById(idArea); if (!c) return;
@@ -4397,7 +4533,7 @@ function otwCtx(ev, id){
     + it('📄','Repetir', "otwRepetir()", !o)
     + it('✕','Excluir', "otwCancelar()", !o || fechada, 'Del')
     + sep
-    + it('🖨','Imprimir', "mwImprimir('eq-ficha-corpo','Ordens de Trabalho')", false, 'Ctrl+P')
+    + it('🖨','Imprimir…', "imprimirDialogo('otwin')")
     + sep
     + subm('⚑','Estado OT', subE)
     + subm('🔧','Tipos Trabalho', subT)

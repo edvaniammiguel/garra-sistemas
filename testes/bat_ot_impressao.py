@@ -1,0 +1,73 @@
+# Bateria — Impressão da OT: ficha de uma ou de várias OTs (16/12/2026)
+import os
+import uuid
+from bat_base import teste, chamar, sql, status, igual, equipamento_bat, TAG
+
+EST = {}
+
+
+def _nova_ot(sufixo):
+    eq = equipamento_bat("BAT-OTIMP-01")
+    p = status(chamar("admin", "POST", "/manutencao/api/pedidos",
+                      {"equipamento_id": eq, "descricao": "BAT-OTIMP " + TAG + " " + sufixo, "grau_urgencia": "media", "via": "pessoal"}), 200, "criar pedido")
+    return status(chamar("admin", "POST", f"/manutencao/api/pedidos/{p['id']}/converter", {}), 200, "converter pedido")["id"]
+
+
+@teste("Impressão da OT", "a ficha traz todas as partes da OT: tarefas, mão de obra, serviços e o pedido")
+def ficha_completa():
+    sql("update manutencao.ot set ativo=false where descricao like 'BAT-OTIMP %' and ativo")
+    a, b = _nova_ot("troca de filtro"), _nova_ot("revisao")
+    EST["a"], EST["b"] = a, b
+    status(chamar("admin", "PATCH", f"/manutencao/api/ots/{a}", {"tarefas_planejado": "- Trocar filtro de ar\n- Conferir mangueiras"}), 200, "gravar tarefas")
+    status(chamar("admin", "POST", f"/manutencao/api/ots/{a}/mao-obra", {"nome": "BAT Mecanico Ficticio", "horas": 2, "custo_hora": 30}), 200, "lançar mão de obra")
+    status(chamar("admin", "POST", "/manutencao/api/tab/ot-outros", {"ot_id": a, "descricao": "BAT solda externa", "valor": 150}), 200, "lançar serviço externo")
+    r = status(chamar("admin", "POST", "/manutencao/api/ots-impressao", {"ids": [a]}), 200, "ficha de uma OT")
+    igual(len(r["itens"]), 1, "quantidade de fichas")
+    f = r["itens"][0]
+    assert f["ot"]["numero"].startswith("OT-"), "ficha sem número da OT"
+    assert "Trocar filtro de ar" in (f["ot"].get("tarefas_planejado") or ""), "tarefas planejadas não vieram"
+    assert f["ot"].get("pedido"), "pedido de origem não veio"
+    assert "historico" not in f["ot"], "histórico não vai na ficha (fica nos Logs)"
+    igual(len(f["mo_realizada"]["itens"]), 1, "linhas de mão de obra")
+    igual(f["mo_realizada"]["itens"][0]["valor"], 60.0, "valor da mão de obra")
+    igual([x["descricao"] for x in f["outros"]], ["BAT solda externa"], "serviços externos")
+    for parte in ("pecas_previstas", "pecas_realizadas", "mo_prevista", "ocs", "fmp"):
+        assert parte in f, "ficha sem a parte " + parte
+
+
+@teste("Impressão da OT", "várias OTs saem na ordem pedida; OT que não existe é contada e não derruba as outras")
+def varias_ots():
+    a, b = EST["a"], EST["b"]
+    r = status(chamar("admin", "POST", "/manutencao/api/ots-impressao", {"ids": [b, str(uuid.uuid4()), a, b, "nao-e-ot"]}), 200, "ficha de várias OTs")
+    igual([x["ot"]["id"] for x in r["itens"]], [b, a], "ordem das fichas (sem repetir)")
+    igual(r["nao_encontradas"], 2, "OTs não encontradas")
+
+
+@teste("Impressão da OT", "sem OT escolhida ou acima do limite o servidor recusa com orientação")
+def recusas():
+    r = status(chamar("admin", "POST", "/manutencao/api/ots-impressao", {"ids": []}), 400, "nenhuma OT")
+    assert "ao menos uma OT" in str(r), "mensagem sem orientação"
+    r = status(chamar("admin", "POST", "/manutencao/api/ots-impressao", {"ids": [str(uuid.uuid4()) for _ in range(151)]}), 400, "acima do limite")
+    assert "150" in str(r), "mensagem não diz o limite"
+
+
+@teste("Impressão da OT", "quem não tem o módulo Manutenção não imprime ficha de OT")
+def sem_permissao():
+    status(chamar("op1", "POST", "/manutencao/api/ots-impressao", {"ids": [EST["a"]]}), 403, "operador sem Manutenção")
+    sql("update manutencao.ot set ativo=false where descricao like 'BAT-OTIMP %' and ativo")
+
+
+@teste("Estrutura", "Imprimir da tela de OTs abre o diálogo (escopo × tipo) e não a lista inteira")
+def tela_usa_dialogo():
+    tela = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "manutencao", "static", "manutencao.html"), encoding="utf-8").read()
+    assert "imprimir:\"imprimirDialogo('ots')\"" in tela, "barra de OTs não abre o diálogo de impressão"
+    assert "mwImprimir('mod-ots'" not in tela, "barra de OTs ainda imprime a tela inteira"
+    assert "mwImprimir('eq-ficha-corpo','Ordens de Trabalho')" not in tela, "botão direito da OT ainda imprime a tela inteira"
+    for trecho in ("Ficha de execução", "Ficha completa", "/manutencao/api/ots-impressao", "async function imprimirOtsHTML"):
+        assert trecho in tela, "tela sem " + trecho
+    # a ficha de execução não pode montar coluna de valor: tudo que é R$ passa pela função V (só na completa)
+    corpo = tela.split("function _impOtFicha(f, comValor){")[1].split("async function imprimirOtsHTML")[0]
+    antes_custos = corpo.split("if (comValor) {")[0]
+    for linha in antes_custos.splitlines():
+        if "brl(" in linha and "const brl" not in linha:
+            assert "V(" in linha, "valor em R$ fora da coluna protegida: " + linha.strip()[:80]
