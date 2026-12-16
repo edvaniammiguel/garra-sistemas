@@ -35,6 +35,7 @@ Precisa do servidor de teste no ar e do banco de teste. Padrões = laboratório 
 | `bat_indicadores_pesquisa.py` | Indicadores › campo "Pesquisar" (09/12/2026): acha por código, nome ou marca em qualquer coluna, sem diferenciar maiúscula nem acento; várias palavras em qualquer ordem; Excel e PDF saem só com as linhas achadas. Dados fictícios "BAT-PQ-…" |
 | `bat_preventivas_relatorio.py` | Indicadores › Preventivas (14/12/2026): FMP com OT programada atrasada aparece como Vencida (por data ou por leitura), a que vence em poucos dias como A vencer, a em dia como Programada; OT preventiva sem FMP também entra; "Preventivas vencidas e a vencer" não sai mais vazio. Dados fictícios "BAT-PV-…" |
 | `bat_ot_impressao.py` | Manutenção › Imprimir OT (16/12/2026): a ficha traz todas as partes da OT (tarefas, peças, mão de obra, serviços, OCs, pedido); várias OTs na ordem pedida; OT inexistente é contada sem derrubar as outras; limite de 150 por vez; sem o módulo Manutenção é recusado; a tela abre o diálogo em vez de imprimir a lista e a ficha de execução não monta coluna de valor. Dados fictícios "BAT-OTIMP …" |
+| `bat_peca_impressao.py` | Manutenção › Imprimir Materiais (16/12/2026): a ficha do item traz códigos, características, observações e endereço por local; vários itens na ordem pedida (inclusive código com barra); item inexistente é contado; limite de 2.000; sem o módulo Manutenção é recusado; Objetos, OTs e Materiais abrem o mesmo diálogo de impressão. Dados fictícios "BAT.IMP.…" |
 | `rodar_bateria.py` | executor e relatório |
 
 ## Leitura do resultado

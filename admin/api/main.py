@@ -854,6 +854,8 @@ from routers.manutencao import router as manutencao_router  # v26
 app.include_router(manutencao_router)
 from routers.ot_impressao import router as ot_impressao_router  # (16/12/2026) ficha de impressão da OT (uma ou várias)
 app.include_router(ot_impressao_router)
+from routers.peca_impressao import router as peca_impressao_router  # (16/12/2026) impressão de Materiais: ficha, lista e agrupados dos itens marcados
+app.include_router(peca_impressao_router)
 from routers.relatorios import router as relatorios_router  # (11/10/2026) Relatórios + Excel
 app.include_router(relatorios_router)
 from routers.compras import router as compras_router  # v28 — Ordens de Compra

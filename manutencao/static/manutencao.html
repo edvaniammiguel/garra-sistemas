@@ -2176,7 +2176,7 @@ const _MW = {
     rotulo:'item',
     novo:"artJanela('')", abrir:"(function(){const i=_mwPrecisa('alm','item'); if(i) abrirPeca(i);})()",
     repetir:"(function(){const i=_mwPrecisa('alm','item'); if(i) artJanela(null,{copiarDe:i});})()",
-    excluir:"desativarArtigoMW()", imprimir:"mwImprimir('mod-alm','Materiais')",
+    excluir:"desativarArtigoMW()", imprimir:"imprimirMateriais()",
     botoes:[
       ['\ud83d\udc41','Ver',[['\ud83d\uddc2 Cat\u00e1logo de Pe\u00e7as',"almLente('mestre')"],['\ud83d\udce6 Estoque',"almLente('armazem')"]]],
       ['\ud83d\udcca','An\u00e1lises',[['\u26a0 Estoque baixo',"almVistaBaixo()"]]],
@@ -2277,6 +2277,15 @@ const _IMP = {
     selecionados: () => [...document.querySelectorAll('#ots-tbody tr[data-id].sel')].map(t => t.dataset.id),
     todos: () => [...document.querySelectorAll('#ots-tbody tr[data-id]')].map(t => t.dataset.id),
     tipos: _IMP_OT_TIPOS, gerar: imprimirOtsHTML
+  },
+  // (16/12/2026) Materiais: ficha do item, lista simples ou agrupados por família, dos itens marcados na tela
+  alm: {
+    titulo: 'Imprimir Materiais', nome: 'Itens',
+    atual: () => { const c = _mwSel.alm; const tr = c && [...document.querySelectorAll('#alm-tbody tr[data-cod]')].find(t => t.dataset.cod === String(c)); const d = tr && ([...tr.children].map(td => (td.innerText||'').trim()).find(t => t && t !== String(c) && t.length > 3) || ''); return tr ? { id: c, rot: c + (d ? ' — ' + d.slice(0, 60) : '') } : null; },
+    selecionados: () => [...document.querySelectorAll('#alm-tbody tr[data-cod].sel')].map(t => t.dataset.cod).filter((v,i,a) => a.indexOf(v) === i),
+    todos: () => [...document.querySelectorAll('#alm-tbody tr[data-cod]')].map(t => t.dataset.cod).filter((v,i,a) => a.indexOf(v) === i),
+    tipos: [['ficha','Ficha do item'],['lista','Lista simples'],['agrupado','Agrupados por família']],
+    gerar: imprimirPecasHTML
   },
   // janela "Ordens de Trabalho" de um objeto (botão direito do equipamento)
   otwin: {
@@ -2493,6 +2502,55 @@ async function imprimirOtsHTML(ids, tipo){
   const aviso = r.nao_encontradas ? '<div class="sub" style="color:#B45309">'+r.nao_encontradas+' OT(s) não encontrada(s) e fora desta impressão.</div>' : '';
   return '<html><head><meta charset="UTF-8"><title>Garra — '+tit+'</title><style>'+_IMP_CSS+_IMP_OT_CSS+'</style></head><body>'
     + _impCab(tit, (r.itens||[]).length) + aviso + (r.itens||[]).map(f => _impOtFicha(f, comValor)).join('') + '</body></html>';
+}
+
+// ══ (16/12/2026) Impressão de Materiais — ficha do item · lista simples · agrupados por família ══
+// Vale para as vistas que listam itens (Catálogo e Estoque). Nas demais (Movimentos, Estoque baixo,
+// Necessidades, Pedidos) não há item por linha: o Imprimir continua imprimindo a tela.
+function imprimirMateriais(){
+  if (_almVista !== 'lista' || !document.querySelector('#alm-tbody tr[data-cod]')) { mwImprimir('mod-alm','Materiais'); return; }
+  imprimirDialogo('alm');
+}
+const _IMP_PECA_MAX_FICHA = 300;   // uma ficha por página
+async function imprimirPecasHTML(codigos, tipo){
+  if (tipo === 'ficha' && codigos.length > _IMP_PECA_MAX_FICHA)
+    throw new Error('São '+codigos.length+' itens. A ficha (uma por página) imprime até '+_IMP_PECA_MAX_FICHA+' por vez: marque menos linhas, filtre a lista ou use a Lista simples.');
+  const r = await mntFetch('/manutencao/api/pecas-impressao', {method:'POST', body: JSON.stringify({codigos})});
+  const itens = r.itens || [];
+  const nz = v => (v===null||v===undefined||v==='') ? '—' : _esc(String(v));
+  const num = v => (v===null||v===undefined||v==='') ? '—' : Number(v).toLocaleString('pt-BR',{maximumFractionDigits:3});
+  const brl = v => (v===null||v===undefined||v==='') ? '—' : 'R$ '+Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const cn = (c, n) => c ? _esc(c)+(n ? ' — '+_esc(n) : '') : '—';
+  const fam = p => p.familia ? p.familia+(p.subfamilia ? '.'+p.subfamilia : '') : '';
+  const linha = p => '<tr><td><b>'+_esc(p.codigo)+'</b></td><td>'+nz(p.descricao)+'</td><td>'+nz(p.unidade)+'</td><td class="r">'+num(p.existencia)+'</td><td class="r">'+brl(p.custo_medio)+'</td></tr>';
+  const cab = '<thead><tr><th>Código</th><th>Descrição</th><th>Un</th><th class="r">Existência</th><th class="r">Custo unitário</th></tr></thead>';
+  let corpo = '', tit = 'Lista de Materiais';
+  if (tipo === 'ficha') {
+    tit = 'Ficha do item';
+    corpo = itens.map(p => '<div class="ficha pcf"><h1>'+_esc(p.codigo)+' — '+nz(p.descricao)+'</h1>'
+      + (p.ativo ? '' : '<div class="sub">Item inativo</div>')
+      + '<div class="sec">IDENTIFICAÇÃO</div><div class="kv">'
+      + '<b>Classe</b><span>'+cn(p.classe, p.classe_nome)+'</span><b>Unidade</b><span>'+nz(p.unidade)+'</span>'
+      + '<b>Família</b><span>'+cn(p.familia, p.familia_nome)+'</span><b>Custo unitário</b><span>'+brl(p.custo_medio)+'</span>'
+      + '<b>Subfamília</b><span>'+cn(p.subfamilia, p.subfamilia_nome)+'</span><b>Existência total</b><span>'+num(p.existencia)+' '+nz(p.unidade)+'</span>'
+      + '<b>Cód. estruturado</b><span>'+nz(p.codigo_estruturado)+'</span><b>Cód. fabricante</b><span>'+nz(p.codigo_fabricante)+'</span>'
+      + '<b>Cód. externo</b><span>'+nz(p.codigo_externo)+'</span><b></b><span></span></div>'
+      + '<div class="sec">CARACTERÍSTICAS</div>' + ((p.caracteristicas||[]).length ? '<div class="kv">'+p.caracteristicas.map(c => '<b>'+_esc(c.k)+'</b><span>'+nz(c.v)+'</span>').join('')+((p.caracteristicas.length % 2) ? '<b></b><span></span>' : '')+'</div>' : '<div class="vazio">Nenhuma característica cadastrada.</div>')
+      + (p.espec_compra ? '<div class="sec">ESPECIFICAÇÃO DE COMPRA</div><div>'+_esc(p.espec_compra).replace(/\n/g,'<br>')+'</div>' : '')
+      + '<div class="sec">LOCAIS DE ESTOQUE</div>' + ((p.locais||[]).length ? '<table><thead><tr><th>Local</th><th>Descrição</th><th>Endereço</th><th class="r">Existência</th><th class="r">Mínimo</th><th class="r">Máximo</th></tr></thead><tbody>'
+          + p.locais.map(l => '<tr><td><b>'+_esc(l.almox)+'</b></td><td>'+nz(l.nome)+'</td><td>'+nz(l.localizacao)+'</td><td class="r">'+num(l.quantidade)+'</td><td class="r">'+num(l.minimo)+'</td><td class="r">'+num(l.maximo)+'</td></tr>').join('')+'</tbody></table>' : '<div class="vazio">Sem saldo nem endereço em nenhum local.</div>')
+      + (p.observacoes ? '<div class="sec">OBSERVAÇÕES</div><div>'+_esc(p.observacoes).replace(/\n/g,'<br>')+'</div>' : '')
+      + '</div>').join('');
+  } else if (tipo === 'agrupado') {
+    tit = 'Materiais agrupados por família';
+    const g = {}; itens.forEach(p => { const k = fam(p) || '(sem família)'; (g[k] = g[k] || { nome: p.subfamilia_nome || p.familia_nome || '', itens: [] }).itens.push(p); });
+    corpo = Object.keys(g).sort().map(k => '<div class="sec">'+_esc(k)+(g[k].nome ? ' — '+_esc(g[k].nome) : '')+' · '+g[k].itens.length+'</div><table>'+cab+'<tbody>'+g[k].itens.map(linha).join('')+'</tbody></table>').join('');
+  } else {
+    corpo = '<table>'+cab+'<tbody>'+itens.map(linha).join('')+'</tbody></table>';
+  }
+  const aviso = r.nao_encontrados ? '<div class="sub" style="color:#B45309">'+r.nao_encontrados+' item(ns) não encontrado(s) e fora desta impressão.</div>' : '';
+  const css = '.pcf h1{font-size:16px}.pcf .kv{grid-template-columns:130px 1fr 130px 1fr}.vazio{color:#94A3B8;font-size:10px;padding:2px 0}table{font-size:11px;margin-bottom:4px}td.r,th.r{text-align:right}tr{page-break-inside:avoid}';
+  return '<html><head><meta charset="UTF-8"><title>Garra — '+tit+'</title><style>'+_IMP_CSS+css+'</style></head><body>'+_impCab(tit, itens.length)+aviso+corpo+'</body></html>';
 }
 function mwImprimir(idArea, titulo){
   const c = document.getElementById(idArea); if (!c) return;
@@ -7844,7 +7902,7 @@ function estoqueCtx(ev, tr){
     + it('📑','Repetir', "artJanela(null,{copiarDe:'"+c+"'})")
     + it('✖️','Excluir', "desativarArtigoMW()")
     + sep
-    + it('🖨','Imprimir', "mwImprimir('mod-alm','Materiais')")
+    + it('🖨','Imprimir…', "imprimirMateriais()")
     + it('🏷','Imprimir etiqueta', "window.open('/manutencao/etiquetas?codigos='+encodeURIComponent('"+c+"'),'_blank')")
     + (tr.dataset.alm ? it('📍','Endereçar…', "estoqueEndereco(document.querySelector('#alm-tbody tr[data-cod=\\'"+c+"\\'][data-alm=\\'"+_esc(tr.dataset.alm)+"\\']'))") : '')
     + sep
