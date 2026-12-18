@@ -7501,6 +7501,11 @@ async def _garantir_montagens():
 # Regra única no banco (gatilho) porque a leitura do equipamento é gravada em mais de dez pontos
 # (checklist, abastecimento, OS, parte diária, registro de funcionamento).
 # Não soma: 1ª leitura do pai (antes era 0) nem zeragem (nova = 0) — senão a prancha herdaria o hodômetro inteiro.
+# (18/12/2026) Cadastro do pai vazio NÃO é sempre 1ª leitura: a leitura digitada no encerramento da OT fica só na
+# OT e não atualiza o cadastro (CR-07: 508.850 km na OT de 16/11, 509.216 no abastecimento de 14/12 — os 366 km
+# não chegaram à CPR-0008). Agora, com o cadastro vazio, a base é a última leitura conhecida do pai
+# (operacional.v_leituras), desde que seja menor que a nova e esteja a no máximo 20.000 km / 2.000 h dela —
+# a trava evita misturar km com horímetro e herdar o hodômetro inteiro.
 _LEITURA_ACOPLADO_OK = False
 async def _garantir_leitura_acoplado():
     global _LEITURA_ACOPLADO_OK
@@ -7510,13 +7515,38 @@ async def _garantir_leitura_acoplado():
         await ajard_query(r"""
             CREATE OR REPLACE FUNCTION operacional.fn_leitura_acoplado() RETURNS trigger
             LANGUAGE plpgsql AS $fn$
-            DECLARE dk numeric := 0; dh numeric := 0;
+            DECLARE dk numeric := 0; dh numeric := 0; base numeric;
             BEGIN
               IF COALESCE(OLD.km_atual,0) > 0 AND COALESCE(NEW.km_atual,0) > 0 THEN
                 dk := NEW.km_atual - OLD.km_atual;
               END IF;
               IF COALESCE(OLD.horimetro_atual,0) > 0 AND COALESCE(NEW.horimetro_atual,0) > 0 THEN
                 dh := NEW.horimetro_atual - OLD.horimetro_atual;
+              END IF;
+              IF (COALESCE(OLD.km_atual,0) = 0 AND COALESCE(NEW.km_atual,0) > 0)
+                 OR (COALESCE(OLD.horimetro_atual,0) = 0 AND COALESCE(NEW.horimetro_atual,0) > 0) THEN
+                IF EXISTS (SELECT 1 FROM operacional.equipamentos c
+                            WHERE c.equipamento_pai = NEW.id AND c.ativo = true AND lower(c.categoria) = 'prancha') THEN
+                  BEGIN
+                    IF COALESCE(OLD.km_atual,0) = 0 AND COALESCE(NEW.km_atual,0) > 0 THEN
+                      SELECT NEW.km_atual - v.leitura INTO base FROM operacional.v_leituras v
+                       WHERE v.equipamento_id = NEW.id AND v.leitura > 0
+                         AND v.leitura < NEW.km_atual AND v.leitura >= NEW.km_atual - 20000
+                       ORDER BY v.data DESC LIMIT 1;
+                      dk := COALESCE(base, 0);
+                    END IF;
+                    IF COALESCE(OLD.horimetro_atual,0) = 0 AND COALESCE(NEW.horimetro_atual,0) > 0 THEN
+                      base := NULL;
+                      SELECT NEW.horimetro_atual - v.leitura INTO base FROM operacional.v_leituras v
+                       WHERE v.equipamento_id = NEW.id AND v.leitura > 0
+                         AND v.leitura < NEW.horimetro_atual AND v.leitura >= NEW.horimetro_atual - 2000
+                       ORDER BY v.data DESC LIMIT 1;
+                      dh := COALESCE(base, 0);
+                    END IF;
+                  EXCEPTION WHEN OTHERS THEN
+                    NULL;
+                  END;
+                END IF;
               END IF;
               IF dk <> 0 OR dh <> 0 THEN
                 UPDATE operacional.equipamentos c
@@ -7613,8 +7643,15 @@ async def _montagens_reparar():
     _prim = """(SELECT v.leitura FROM operacional.v_leituras v
                  WHERE v.equipamento_id = m.pai_id AND v.data >= m.data_montagem AND v.leitura > 0
                  ORDER BY v.data ASC LIMIT 1)"""
+    # (18/12/2026) se já havia uma leitura conhecida ANTES da montagem (ex.: a da OT, que não vai para o cadastro)
+    # e ela é coerente com a primeira de depois (menor, até 20.000 de distância), a partida é ela: o trecho entre
+    # as duas conta para o pneu. Sem leitura anterior coerente, a partida é a primeira de depois.
+    _ant = f"""(SELECT a.leitura FROM operacional.v_leituras a
+                 WHERE a.equipamento_id = m.pai_id AND a.data < m.data_montagem AND a.leitura > 0
+                   AND a.leitura <= {_prim} AND a.leitura >= {_prim} - 20000
+                 ORDER BY a.data DESC LIMIT 1)"""
     await ajard_query(
-        f"""UPDATE manutencao.montagens m SET leitura_pai_montagem = {_prim}
+        f"""UPDATE manutencao.montagens m SET leitura_pai_montagem = COALESCE({_ant}, {_prim})
             WHERE m.data_desmontagem IS NULL AND COALESCE(m.leitura_pai_montagem, 0) = 0
               AND EXISTS (SELECT 1 FROM operacional.equipamentos p
                            WHERE p.id = m.pai_id AND lower(COALESCE(p.categoria,'')) <> 'prancha')

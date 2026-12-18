@@ -91,6 +91,27 @@ def sem_leitura_na_montagem():
         perto(_sub("p3")["vida_acumulada"], 684, "passa a contar dali (509900 − 509216)")
 
 
+@teste("Montagem e partida", "cadastro vazio com leitura conhecida antes (a da OT): prancha e pneu contam o trecho, sem herdar o hodômetro")
+def cadastro_vazio_com_leitura_anterior():
+    _limpar()
+    # cavalo com cadastro vazio, mas com uma leitura conhecida de 508.850 (como a OT do CR-07 em 16/11)
+    sql("insert into operacional.abastecimentos (equipamento_id, data, leitura) values ($1::uuid, now() - interval '30 days', 508850)", EST["cam"])
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['cam']}/montar", {"componente_id": EST["pra"], "posicao": "Engate", "forcar": True}), 200, "engatar a prancha")
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['pra']}/montar", {"componente_id": EST["p4"], "posicao": "Estepe", "forcar": True}), 200, "pneu na prancha")
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['cam']}/montar", {"componente_id": EST["p3"], "posicao": "Dianteiro direito", "forcar": True}), 200, "pneu no cavalo")
+    sql("insert into operacional.abastecimentos (equipamento_id, data, leitura) values ($1::uuid, now() + interval '1 minute', 509216)", EST["cam"])
+    _km(509216)
+    perto(float(sql1("select km_atual from operacional.equipamentos where id=$1::uuid", EST["pra"])["km_atual"]), 366, "km da prancha (509216 − 508850)")
+    perto(_sub("p4")["vida_acumulada"], 366, "pneu da prancha")
+    perto(_sub("p3")["vida_acumulada"], 366, "pneu do cavalo: partida = última leitura conhecida antes da montagem")
+    # leitura anterior de outra grandeza (horímetro 12.603,8 num cadastro de km): não serve de base
+    _limpar()
+    sql("insert into operacional.abastecimentos (equipamento_id, data, leitura) values ($1::uuid, now() - interval '30 days', 12603.8)", EST["cam"])
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['cam']}/montar", {"componente_id": EST["pra"], "posicao": "Engate", "forcar": True}), 200, "engatar a prancha")
+    _km(509216)
+    perto(float(sql1("select coalesce(km_atual,0) as km_atual from operacional.equipamentos where id=$1::uuid", EST["pra"])["km_atual"]), 0, "prancha não herda o hodômetro")
+
+
 @teste("Montagem e partida", "pneu de prancha: partida zero, e o rodado é o que a prancha somou do cavalo")
 def pneu_de_prancha():
     _limpar()
