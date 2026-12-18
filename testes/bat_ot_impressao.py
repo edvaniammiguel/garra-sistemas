@@ -89,3 +89,13 @@ def janelas_com_imprimir():
     assert "🖨 Emitir" not in tela, "Emitir ainda usa o desenho da impressora (ele não imprime)"
     corpo = tela.split("function imprimirDialogo(mod, fixo){")[1].split("async function imprimirExecutar")[0]
     assert "!['lista','agrupado'].includes(t[0])" in corpo, "registro único ainda oferece os tipos de lista"
+
+
+@teste("Estrutura", "Novo Objeto: a pasta marcada na árvore (um clique) já traz o tipo e o próximo código")
+def novo_objeto_pasta_marcada():
+    # (18/12/2026) com a pasta Pneus só marcada, o Novo abria sem tipo e sem código (só a pasta carregada no centro contava)
+    tela = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "manutencao", "static", "manutencao.html"), encoding="utf-8").read()
+    assert "function _nePastaMarcada(){" in tela and "ok(_arvSel) || ok(_arvNoAtivo)" in tela, "o Novo não olha a pasta marcada"
+    assert "(_nePastaMarcada() || base.sistema_codigo || '')" in tela, "o Novo não parte da pasta marcada"
+    ini = tela.index("function _neTipoDoSistema(cod){"); corpo = tela[ini:tela.index("async function neExcluirFoto(){", ini)]
+    assert "_eqsDoNo(cod)" in corpo and "cont[dom] * 2 > total" in corpo, "o tipo não sai dos objetos já cadastrados na pasta"

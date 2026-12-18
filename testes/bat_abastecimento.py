@@ -173,3 +173,33 @@ def nota_fiscal_travas():
     for trecho in ("CHAVE DE ACESSO", "EMITENTE", "DANFE SIMPLIFICADO", "'KM: 1'", "outros_itens", "tipo_documento"):
         assert trecho in fonte, "a instrução da leitura perdeu a regra sobre " + trecho
 
+
+
+@teste("Abastecimento", "a hora digitada é horário de Brasília: grava com fuso, e o filtro por dia usa o dia de Brasília")
+def hora_digitada_brasilia():
+    # (18/12/2026) digitado 05:36 aparecia 02:36: a hora ia para o banco sem fuso e era lida como UTC
+    dia = dt.datetime.now() - dt.timedelta(days=9)
+    def lanca(cupom, hora, leitura):
+        return chamar("op1", "POST", "/operacional/api/abastecimentos/nota", {
+            "nota": {"numero_cupom": cupom, "fornecedor_id": EST["posto"], "data_hora": dia.strftime("%d/%m/%Y ") + hora, "combustivel": "DIESEL_S10",
+                     "litros_total": 50.0, "preco_litro": 6.0, "valor_total": 300.0},
+            "itens": [{"equipamento_id": EST["eq"], "litros": 50.0, "leitura": leitura}]})
+    status(lanca("BAT" + TAG + "H1", "05:36", None), 200, "nota às 05:36")
+    status(lanca("BAT" + TAG + "H2", "22:30", None), 200, "nota às 22:30")
+    g = lambda c: sql1("""select to_char(n.data at time zone 'America/Sao_Paulo','DD/MM/YYYY HH24:MI') as br, to_char(n.data at time zone 'UTC','HH24:MI') as utc,
+                                 to_char(a.data at time zone 'America/Sao_Paulo','HH24:MI') as item
+                            from operacional.abastecimento_notas n join operacional.abastecimentos a on a.nota_id=n.id where n.numero_cupom=$1""", c)
+    h1, h2 = g("BAT" + TAG + "H1"), g("BAT" + TAG + "H2")
+    igual(h1["br"], dia.strftime("%d/%m/%Y") + " 05:36", "hora da nota em Brasília")
+    igual(h1["utc"], "08:36", "gravado em UTC = digitado + 3 h")
+    igual(h1["item"], "05:36", "hora do item em Brasília")
+    igual(h2["br"], dia.strftime("%d/%m/%Y") + " 22:30", "nota da noite fica no dia digitado")
+    # filtro por período: a nota das 22:30 (já é o dia seguinte em UTC) entra no dia de Brasília, não no seguinte
+    d0, d1 = dia.strftime("%Y-%m-%d"), (dia + dt.timedelta(days=1)).strftime("%Y-%m-%d")
+    lista = lambda de, ate: status(chamar("admin", "GET", f"/operacional/api/abastecimentos?equipamento_id={EST['eq']}&de={de}&ate={ate}&limite=200"), 200, "listar")
+    docs = lambda r: {str(x.get("doc") or x.get("numero_cupom") or x.get("documento") or "") for x in (r if isinstance(r, list) else r.get("itens") or r.get("registros") or [])}
+    no_dia, depois = docs(lista(d0, d0)), docs(lista(d1, d1))
+    assert any(("BAT" + TAG + "H2") in d for d in no_dia), "a nota das 22:30 não saiu no dia digitado: " + ", ".join(sorted(no_dia))[:200]
+    assert not any(("BAT" + TAG + "H2") in d for d in depois), "a nota das 22:30 saiu no dia seguinte"
+    # a mesma nota, redigitada com a mesma data, continua barrada (comparação de dia em Brasília)
+    status(lanca("BAT" + TAG + "H2", "22:30", None), 409, "nota repetida")

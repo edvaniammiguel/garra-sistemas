@@ -32,7 +32,7 @@ Env: ANTHROPIC_API_KEY (sem ela o módulo funciona 100% manual).
 """
 
 import os, re, json, base64, asyncio, uuid as uuid_lib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 
@@ -265,23 +265,58 @@ def _f(v):
     return float(v) if v is not None else None
 
 
+# ══ (18/12/2026) HORA DO ABASTECIMENTO NO FUSO DE BRASÍLIA ══
+# A data/hora digitada (ou lida da nota) é horário de Brasília, mas era gravada "sem fuso" e o banco a tomava como
+# UTC — a tela, ao converter de volta, mostrava 3 horas a menos (digitado 05:36 → aparecia 02:36). Agora a hora
+# informada sai daqui JÁ com o fuso; "vazio = agora" sempre esteve certo (relógio do servidor em UTC).
+# Dia e mês do abastecimento (filtros, nota repetida, exportação) também são os de Brasília: use _DIA_BR/_MES_BR.
+_FUSO_BR = timezone(timedelta(hours=-3))      # Brasília (sem horário de verão)
+_TZ_BR = "America/Sao_Paulo"
+
+
+def _agora():
+    return datetime.now(timezone.utc)
+
+
+def _agora_br():
+    return datetime.now(_FUSO_BR)
+
+
+def _dia_br(col):
+    return f"(({col} AT TIME ZONE '{_TZ_BR}')::date)"
+
+
 def _dt(v):
-    """'31/08/2026 10:42' | ISO | None → datetime (fallback agora)."""
+    """'31/08/2026 10:42' (horário de Brasília) | ISO | None → datetime com fuso (fallback agora)."""
     if not v:
-        return datetime.now()
+        return _agora()
     s = str(v).strip()
     for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
-            d = datetime.strptime(s[:19], fmt)
-            if d.year < 2000 or d > datetime.now() + timedelta(days=1):
-                return datetime.now()
+            d = datetime.strptime(s[:19], fmt).replace(tzinfo=_FUSO_BR)
+            if d.year < 2000 or d > _agora() + timedelta(days=1):
+                return _agora()
             return d
         except ValueError:
             continue
     try:
-        return datetime.fromisoformat(s.replace("Z", ""))
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=_FUSO_BR)
     except ValueError:
-        return datetime.now()
+        return _agora()
+
+
+def _data_br_txt(v):
+    """ISO gravado (UTC) → 'aaaa-mm-dd hh:mm' no horário de Brasília, para planilhas."""
+    if not v:
+        return ""
+    try:
+        d = v if isinstance(v, datetime) else datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d.astimezone(_FUSO_BR).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return str(v)[:16].replace("T", " ")
 
 
 def _is_galao(eq):
@@ -396,8 +431,8 @@ async def notas_listar(mes: str = None, posto: str = None, pendentes: int = 0,
     fotos assinadas (1 h) e o carimbo 'lançada na MAIS'."""
     await _ddl(); await _garantir_lancada()
     from datetime import date as _date
-    mes = (mes or _date.today().strftime("%Y-%m")).strip()[:7]
-    where, params = ["n.ativo=true", "to_char(n.data,'YYYY-MM')=%s"], [mes]
+    mes = (mes or _agora_br().strftime("%Y-%m")).strip()[:7]
+    where, params = ["n.ativo=true", f"to_char(n.data AT TIME ZONE '{_TZ_BR}','YYYY-MM')=%s"], [mes]
     if posto:
         where.append("n.fornecedor_id=%s"); params.append(posto)
     if pendentes:
@@ -483,12 +518,12 @@ async def notas_excel(mes: str = None, posto: str = None, payload=Depends(verifi
         c.fill = azul; c.font = branco; c.alignment = Alignment(horizontal="center")
     # links de 7 dias: reassina a partir do caminho bruto
     brutos = await ajard_query(
-        "SELECT id, foto_nota FROM operacional.abastecimento_notas WHERE to_char(data,'YYYY-MM')=%s AND ativo=true", (mes,)) or []
+        f"SELECT id, foto_nota FROM operacional.abastecimento_notas WHERE to_char(data AT TIME ZONE '{_TZ_BR}','YYYY-MM')=%s AND ativo=true", (mes,)) or []
     caminho = {str(r["id"]): r["foto_nota"] for r in brutos}
     for n in dados["notas"]:
         raw = caminho.get(n["id"])
         foto = storage_url(raw, 7 * 24 * 3600) if raw else ""
-        ws.append([(n["data"] or "")[:16].replace("T", " "), n.get("posto") or "", n.get("cnpj") or "",
+        ws.append([_data_br_txt(n["data"]), n.get("posto") or "", n.get("cnpj") or "",
                    n.get("numero_cupom") or "", n.get("combustivel") or "", n.get("rubrica") or "",
                    n.get("equipamentos") or "", n.get("litros_total"), n.get("preco_litro"), n.get("valor_total"),
                    n.get("usuario_nome") or "", "SIM" if n.get("lancada_mais") else "não", foto])
@@ -1172,11 +1207,12 @@ async def _registrar_nota(request, payload):
         dup = await ajard_query(
             """SELECT n.numero_cupom, COALESCE(f.nome, n.fornecedor_nome_lido, 'posto não informado') AS posto
                  FROM operacional.abastecimento_notas n LEFT JOIN public.fornecedores f ON f.id = n.fornecedor_id
-                WHERE n.ativo = true AND n.numero_cupom = %s AND n.data::date = %s::date
+                WHERE n.ativo = true AND n.numero_cupom = %s
+                  AND (n.data AT TIME ZONE 'America/Sao_Paulo')::date = (%s::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date
                   AND abs(COALESCE(n.litros_total, 0) - %s) < 0.01 LIMIT 1""",
             (cupom, data, litros_total))
         if dup:
-            raise HTTPException(status_code=409, detail=f"Esta nota já foi lançada: cupom {cupom}, {data:%d/%m/%Y}, "
+            raise HTTPException(status_code=409, detail=f"Esta nota já foi lançada: cupom {cupom}, {data.astimezone(_FUSO_BR):%d/%m/%Y}, "
                                 f"{litros_total:g} L ({dup[0]['posto']}). Nada foi gravado.")
     # (b) mesmo equipamento, mesma data/hora informada e mesmos litros = o mesmo abastecimento (com ou sem cupom).
     if n.get("data_hora"):
@@ -1189,7 +1225,7 @@ async def _registrar_nota(request, payload):
                 (eq["id"], data, litros_it))
             if dup:
                 raise HTTPException(status_code=409, detail=f"Este abastecimento já foi lançado: {eq.get('codigo') or 'equipamento'}, "
-                                    f"{data:%d/%m/%Y %H:%M}, {litros_it:g} L. Nada foi gravado.")
+                                    f"{data.astimezone(_FUSO_BR):%d/%m/%Y %H:%M}, {litros_it:g} L. Nada foi gravado.")
 
     r = await ajard_query(
         """INSERT INTO operacional.abastecimento_notas
@@ -1269,9 +1305,9 @@ async def listar(equipamento_id: str = None, limite: int = 30, meus: int = 0, de
         filtro += " AND a.equipamento_id=%s"
         params.append(equipamento_id)
     if de:
-        filtro += " AND a.data >= %s::date"; params.append(de)
+        filtro += " AND (a.data AT TIME ZONE 'America/Sao_Paulo')::date >= %s::date"; params.append(de)
     if ate:
-        filtro += " AND a.data < (%s::date + 1)"; params.append(ate)
+        filtro += " AND (a.data AT TIME ZONE 'America/Sao_Paulo')::date <= %s::date"; params.append(ate)
     if pendentes:
         filtro += " AND COALESCE(n.status_conferencia,'pendente') = 'pendente'"
     if meus:
@@ -1407,7 +1443,7 @@ async def editar_abastecimento(item_id: str, request: Request, payload=Depends(v
                 fonte = "digitada"
             div = bool((ant and nova < ant) or (pos and nova > pos))
     quem = payload.get("nome") or payload.get("login") or ""
-    trilha = f"editado por {quem} em {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    trilha = f"editado por {quem} em {_agora_br().strftime('%d/%m/%Y %H:%M')}"
     obs = (d.get("observacao") if "observacao" in d else it.get("observacao")) or ""
     obs = (obs + (" · " if obs else "") + trilha)[:500]
     await ajard_query(
