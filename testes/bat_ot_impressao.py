@@ -71,3 +71,21 @@ def tela_usa_dialogo():
     for linha in antes_custos.splitlines():
         if "brl(" in linha and "const brl" not in linha:
             assert "V(" in linha, "valor em R$ fora da coluna protegida: " + linha.strip()[:80]
+
+
+@teste("Estrutura", "as janelas abertas da OT, do objeto e do item têm o botão Imprimir, preso ao registro aberto")
+def janelas_com_imprimir():
+    # (18/12/2026) antes a ficha só saía pela lista; a janela aberta não imprimia a ficha do registro
+    tela = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "manutencao", "static", "manutencao.html"), encoding="utf-8").read()
+    assert "function imprimirDialogo(mod, fixo){" in tela, "o diálogo não aceita um registro fixo"
+    assert "_impFixo ? [_impFixo.id]" in tela, "a impressão não usa o registro da janela aberta"
+    for trecho, onde in (('b(\'🖨 Imprimir\', "otImprimirAberta()")', "janela da OT"),
+                         ('onclick="neImprimir()"', "janela do Objeto"),
+                         ("imprimirDialogo('alm', { id: _pcFicha.codigo", "Ficha do Item")):
+        assert trecho in tela, onde + " sem o botão Imprimir"
+    # janelas abertas pelo botão direito do equipamento que não tinham o botão na barra
+    assert 'onclick="janelaImprimir()">🖨' in tela, "Planos de manutenção sem o botão Imprimir"
+    assert "onclick=\"imprimirDialogo(\\'otwin\\')\">🖨" in tela, "Ordens de Trabalho do objeto sem o botão Imprimir na barra"
+    assert "🖨 Emitir" not in tela, "Emitir ainda usa o desenho da impressora (ele não imprime)"
+    corpo = tela.split("function imprimirDialogo(mod, fixo){")[1].split("async function imprimirExecutar")[0]
+    assert "!['lista','agrupado'].includes(t[0])" in corpo, "registro único ainda oferece os tipos de lista"

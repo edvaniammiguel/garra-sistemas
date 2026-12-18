@@ -1516,6 +1516,12 @@ async def editar_ficha(eq_id: str, request: Request, payload=Depends(verificar_m
         raise HTTPException(status_code=404, detail="Equipamento não encontrado")
     if antes is not None:
         await _hist_util_gravar(eq_id, antes, d, await _usuario_id(payload))
+    # (18/12/2026) Pai ou posição mudados pela ficha: o registro de montagem acompanha (antes só o botão Montar gravava)
+    if "equipamento_pai" in d or "posicao" in d:
+        try:
+            await _montagem_conferir(eq_id, await _usuario_id(payload), "Vínculo gravado pela ficha do objeto")
+        except Exception as _e:
+            print("montagem pela ficha não registrada —", str(_e)[:200])
     return {"ok": True, "codigo": r["codigo"]}
 
 
@@ -7539,6 +7545,86 @@ def _leitura_de(eq):
     return float(v) if v is not None else None
 
 
+# ══ (18/12/2026) MONTAGEM SEMPRE COM REGISTRO E COM PARTIDA ══
+# Pneus apareciam no desenho do caminhão e nunca contavam km. Três furos, fechados aqui:
+#  1) vínculo sem registro: o Pai gravado pela ficha do objeto (ou em montagens antigas, anteriores a 28/08/2026)
+#     não criava a linha de montagem, que é quem guarda a leitura de partida → agora toda mudança de Pai passa por
+#     _montagem_conferir, e _montagens_reparar cria o registro dos vínculos que já estão sem ele;
+#  2) partida vazia: equipamento sem leitura na hora da montagem gravava NULL e o cálculo nunca mais acontecia;
+#  3) partida zero em equipamento usado: a 1ª leitura (ex.: 509.216 km) virava "rodado" do pneu.
+# Regra (decisão da Edvania): com leitura, a partida é a leitura do dia; sem leitura (vazia ou zero), a partida é
+# a PRIMEIRA leitura que chegar depois da montagem. Exceção: prancha (categoria 'prancha') — o km dela nasce do
+# zero e só soma o que o cavalo roda, então a partida dos pneus dela é zero mesmo.
+def _partida_de(pai):
+    """Leitura de partida para uma montagem feita agora neste pai. None = aguarda a primeira leitura."""
+    v = _leitura_de(dict(pai))
+    if (pai.get("categoria") or "").lower() == "prancha":
+        return v if v is not None else 0.0
+    return v if (v is not None and v > 0) else None
+
+
+async def _montagem_conferir(comp_id, uid=None, obs=None):
+    """Deixa o registro de montagem igual ao vínculo vivo (equipamento_pai + posicao) do componente."""
+    await _garantir_montagens()
+    c = await ajard_query("SELECT id, equipamento_pai, posicao FROM operacional.equipamentos WHERE id=%s", (comp_id,), fetch="one")
+    if not c:
+        return
+    abertas = await ajard_query(
+        "SELECT id, pai_id, posicao FROM manutencao.montagens WHERE equipamento_id=%s AND data_desmontagem IS NULL", (comp_id,)) or []
+    pai_id = c["equipamento_pai"]
+    tem = False
+    for a in abertas:
+        if pai_id and str(a["pai_id"]) == str(pai_id):
+            tem = True
+            if (a["posicao"] or "") != (c["posicao"] or ""):
+                await ajard_query("UPDATE manutencao.montagens SET posicao=%s WHERE id=%s", (c["posicao"], a["id"]), fetch="none")
+            continue
+        antigo = await ajard_query(
+            "SELECT medicao, horimetro_atual, km_atual FROM operacional.equipamentos WHERE id=%s", (a["pai_id"],), fetch="one")
+        await ajard_query(
+            "UPDATE manutencao.montagens SET data_desmontagem=now(), leitura_pai_desmontagem=%s WHERE id=%s",
+            (_leitura_de(dict(antigo)) if antigo else None, a["id"]), fetch="none")
+    if pai_id and not tem:
+        pai = await ajard_query(
+            "SELECT medicao, horimetro_atual, km_atual, categoria FROM operacional.equipamentos WHERE id=%s", (pai_id,), fetch="one")
+        if pai:
+            await ajard_query(
+                """INSERT INTO manutencao.montagens (equipamento_id, pai_id, posicao, leitura_pai_montagem, usuario_id, observacao)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                (comp_id, pai_id, c["posicao"], _partida_de(pai), uid, obs), fetch="none")
+
+
+async def _montagens_reparar():
+    """Cria o registro de quem está ligado a um pai sem montagem aberta e preenche as partidas que
+    estavam aguardando a primeira leitura. Idempotente: roda a cada abertura da janela Subsistemas."""
+    await _garantir_montagens()
+    orfaos = await ajard_query(
+        """SELECT c.id FROM operacional.equipamentos c
+           WHERE c.ativo = true AND c.equipamento_pai IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM manutencao.montagens m
+                              WHERE m.equipamento_id = c.id AND m.data_desmontagem IS NULL AND m.pai_id = c.equipamento_pai)
+           LIMIT 500""") or []
+    hoje = datetime.now().strftime("%d/%m/%Y")
+    for o in orfaos:
+        await _montagem_conferir(
+            o["id"], None, f"Registro criado pelo sistema em {hoje}: o vínculo existia sem registro de montagem; o rodado conta a partir daqui")
+    await _garantir_leituras()
+    # só montagem ABERTA: período já fechado fica como foi gravado
+    _prim = """(SELECT v.leitura FROM operacional.v_leituras v
+                 WHERE v.equipamento_id = m.pai_id AND v.data >= m.data_montagem AND v.leitura > 0
+                 ORDER BY v.data ASC LIMIT 1)"""
+    await ajard_query(
+        f"""UPDATE manutencao.montagens m SET leitura_pai_montagem = {_prim}
+            WHERE m.data_desmontagem IS NULL AND COALESCE(m.leitura_pai_montagem, 0) = 0
+              AND EXISTS (SELECT 1 FROM operacional.equipamentos p
+                           WHERE p.id = m.pai_id AND lower(COALESCE(p.categoria,'')) <> 'prancha')
+              AND {_prim} IS NOT NULL""", fetch="none")
+    await ajard_query(
+        """UPDATE manutencao.montagens m SET leitura_pai_montagem = 0
+             FROM operacional.equipamentos p
+            WHERE p.id = m.pai_id AND lower(COALESCE(p.categoria,'')) = 'prancha' AND m.leitura_pai_montagem IS NULL""", fetch="none")
+
+
 # ══ (22/10/2026) RENOVAÇÕES — recapagem / retífica / reforma contadas pela OT ══
 # Regra (decisão 22/10): a ficha do Objeto não muda. "Recapado 2×" = 2 OTs ENCERRADAS no pneu
 # com Tipo de Trabalho que renova a vida (flag no domínio; sem flag, vale a letra R).
@@ -7678,6 +7764,10 @@ async def subsistemas(eq_id: str, _auth=Depends(verificar_manutencao)):
     """Janela de duas faces: PAI → filhos montados (posição, sistema, OTs
     abertas); COMPONENTE → onde está montado + vida acumulada."""
     await _garantir_montagens()
+    try:
+        await _montagens_reparar()   # (18/12/2026) vínculo sem registro e partida aguardando a 1ª leitura
+    except Exception as _e:
+        print("montagens: reparo não concluído —", str(_e)[:200])
     await _garantir_dominios()   # (12/11/2026) categorias_objeto (desenho de pneus por categoria)
     eu = await ajard_query(
         """SELECT e.id, e.codigo, e.descricao, e.categoria, e.medicao,
@@ -7725,7 +7815,9 @@ async def subsistemas(eq_id: str, _auth=Depends(verificar_manutencao)):
             "montagem": h["data_montagem"].isoformat() if h["data_montagem"] else None,
             "desmontagem": h["data_desmontagem"].isoformat() if h["data_desmontagem"] else None,
             "_desmontagem": h["data_desmontagem"],
-            "rodado": rodado, "em_curso": h["data_desmontagem"] is None})
+            "rodado": rodado, "em_curso": h["data_desmontagem"] is None,
+            # (18/12/2026) montado num equipamento que ainda não tinha leitura: conta a partir da primeira que chegar
+            "aguardando": h["data_desmontagem"] is None and h["leitura_pai_montagem"] is None})
     # (22/10/2026) renovações (OTs R encerradas) e vidas do componente
     tipos_ren = await _tipos_renovacao()
     renovs = (await _renovacoes_por_objeto(tipos_ren, [eq_id])).get(str(eu["id"]), [])
@@ -7762,6 +7854,7 @@ async def subsistemas(eq_id: str, _auth=Depends(verificar_manutencao)):
                             "descricao": eu["pai_desc"]} if eu["pai_id"] else None)},
             "filhos": [dict(f, id=str(f["id"]), **_ren_info(f["id"])) for f in filhos],
             "historico": historico, "vida_acumulada": round(vida, 1),
+            "aguardando_leitura": any(h.get("aguardando") for h in historico),
             "renovacoes": renovs, "vidas": vidas, "vidas_total": vidas_total,
             "n_renov": len(renovs), "limite": limite, "no_limite": bool(limite and len(renovs) >= limite),
             "tipos_renovacao": [{"codigo": k, "nome": v["nome"], "max": v["max_por_objeto"]} for k, v in tipos_ren.items()],
@@ -7777,7 +7870,7 @@ async def montar(pai_id: str, request: Request, payload=Depends(verificar_manute
     comp_id = d.get("componente_id")
     posicao = (d.get("posicao") or "").strip() or None
     pai = await ajard_query(
-        "SELECT id, codigo, medicao, horimetro_atual, km_atual, equipamento_pai FROM operacional.equipamentos WHERE id=%s AND ativo=true",
+        "SELECT id, codigo, medicao, horimetro_atual, km_atual, equipamento_pai, categoria FROM operacional.equipamentos WHERE id=%s AND ativo=true",
         (pai_id,), fetch="one")
     comp = await ajard_query(
         "SELECT id, codigo, equipamento_pai FROM operacional.equipamentos WHERE id=%s AND ativo=true",
@@ -7821,7 +7914,7 @@ async def montar(pai_id: str, request: Request, payload=Depends(verificar_manute
         """INSERT INTO manutencao.montagens
              (equipamento_id, pai_id, posicao, leitura_pai_montagem, usuario_id, observacao)
            VALUES (%s,%s,%s,%s,%s,%s)""",
-        (comp_id, pai_id, posicao, _leitura_de(dict(pai)), uid,
+        (comp_id, pai_id, posicao, _partida_de(pai), uid,
          " · ".join([x for x in [(d.get("observacao") or "").strip(), obs_extra] if x]) or None), fetch="none")
     return {"ok": True, "componente": comp["codigo"], "pai": pai["codigo"]}
 

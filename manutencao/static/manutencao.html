@@ -1123,6 +1123,7 @@ function renderPlanos(){
     + '<button class="btn" title="Abrir ficha da selecionada" onclick="plFichaSel()">📂</button>'
     + '<button class="btn" title="Repetir: Ficha ou Planos de outro objeto" onclick="plRepetir(event)">📋</button>'
     + '<button class="btn" title="Desativar selecionada" onclick="plDesativar()">✕</button>'
+    + '<button class="btn" title="Imprimir a lista de planos deste objeto" onclick="janelaImprimir()">🖨</button>'   // (18/12/2026)
     + '<span style="width:8px"></span>'
     + '<button class="btn" onclick="plNav(0)">⏮</button><button class="btn" onclick="plNav(-1)">◀</button>'
     + '<span class="mono" style="font-size:10px;padding:0 4px">'+(idx+1)+' / '+_mntEquipList.length+'</span>'
@@ -2296,9 +2297,15 @@ const _IMP = {
     tipos: _IMP_OT_TIPOS, gerar: imprimirOtsHTML
   }
 };
-function imprimirDialogo(mod){
+// (18/12/2026) 'fixo' = {id, rot}: chamado de dentro da janela aberta de UM registro (OT, objeto, item).
+// O escopo fica só nesse registro e saem os tipos de lista, que só fazem sentido para vários.
+let _impFixo = null;
+function imprimirDialogo(mod, fixo){
   const M = _IMP[mod]; if (!M) return;
-  const at = M.atual(), sel = M.selecionados(), tod = M.todos(); const nm = M.nome || 'Objetos', gen = M.fem ? 'as' : 'os';
+  _impFixo = fixo || null;
+  document.getElementById('imp-dlg')?.remove();
+  const at = fixo || M.atual(), sel = fixo ? [] : M.selecionados(), tod = fixo ? [] : M.todos(); const nm = M.nome || 'Objetos', gen = M.fem ? 'as' : 'os';
+  const tipos = fixo ? M.tipos.filter(t => !['lista','agrupado'].includes(t[0])) : M.tipos;
   const varias = sel.length > 1;   // (16/12/2026) marcou várias: o escopo já vem em "seleccionados"
   const r = (name, val, rot, on, dis) => '<label style="display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0;'+(dis?'color:#94A3B8':'color:#1A2A5E')+'"><input type="radio" name="'+name+'" value="'+val+'"'+(on?' checked':'')+(dis?' disabled':'')+'> '+rot+'</label>';
   const html = '<div id="imp-dlg" style="position:fixed;inset:0;background:rgba(10,16,40,.45);z-index:9999;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">'
@@ -2307,9 +2314,9 @@ function imprimirDialogo(mod){
     + '<div style="padding:12px 14px;display:flex;flex-direction:column;gap:12px">'
     + '<fieldset class="ne-fs"><legend>Escopo</legend>'
     +   r('imp-esc','atual', at ? '<b>'+_esc(at.rot)+'</b>' : 'Registro atual (nenhum selecionado)', !!at && !varias, !at)
-    +   r('imp-esc','sel', '<b>'+sel.length+'</b> '+nm+' seleccionad'+gen, varias || (!at && sel.length>0), !sel.length)
-    +   r('imp-esc','todos', '<b>'+tod.length+'</b> '+nm+' listad'+gen, !at && !sel.length, !tod.length) + '</fieldset>'
-    + '<fieldset class="ne-fs"><legend>Tipo de relatório</legend>' + M.tipos.map(([v,t],i)=>r('imp-tipo',v,t,i===0)).join('') + '</fieldset>'
+    +   (fixo ? '' : r('imp-esc','sel', '<b>'+sel.length+'</b> '+nm+' seleccionad'+gen, varias || (!at && sel.length>0), !sel.length)
+    +   r('imp-esc','todos', '<b>'+tod.length+'</b> '+nm+' listad'+gen, !at && !sel.length, !tod.length)) + '</fieldset>'
+    + '<fieldset class="ne-fs"><legend>Tipo de relatório</legend>' + tipos.map(([v,t],i)=>r('imp-tipo',v,t,i===0)).join('') + '</fieldset>'
     + '<fieldset class="ne-fs"><legend>Destino</legend>' + r('imp-dest','prev','Pré-visualizar (aba nova · também salva PDF)',true) + r('imp-dest','print','Imprimir directo') + '</fieldset>'
     + '</div><div style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid #e3e6f0">'
     + '<button class="btn" onclick="document.getElementById(\'imp-dlg\').remove()">Cancelar</button>'
@@ -2319,7 +2326,7 @@ function imprimirDialogo(mod){
 async function imprimirExecutar(mod){
   const M = _IMP[mod]; const v = n => (document.querySelector('input[name="'+n+'"]:checked')||{}).value;
   const esc = v('imp-esc'), tipo = v('imp-tipo'), dest = v('imp-dest');
-  let ids = esc === 'atual' ? [M.atual().id] : esc === 'sel' ? M.selecionados() : M.todos();
+  let ids = _impFixo ? [_impFixo.id] : esc === 'atual' ? [M.atual().id] : esc === 'sel' ? M.selecionados() : M.todos();
   if (!ids.length) { mostrarToast('Nada para imprimir', 'warn'); return; }
   document.getElementById('imp-dlg')?.remove();
   const w = window.open('', '_blank'); if (!w){ mostrarToast('Bloqueador de pop-up impediu a impressão','warn'); return; }
@@ -2684,6 +2691,7 @@ async function novoEquipMW(copiarDe, editar){
     + '<div class="ne-pane" id="ne-p4">'+fld('Observa\u00e7\u00f5es gerais do objeto (texto fixo do cadastro)','<textarea id="ne-notas" rows="2" style="width:100%;font-size:12px;padding:6px;border:1px solid #CBD5E1;border-radius:6px" placeholder="ex.: m\u00e1quina alugada com op\u00e7\u00e3o de compra \u00b7 chave reserva no escrit\u00f3rio\u2026"></textarea>')+'</div>'
     // rodapé
     + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;border-top:1px solid #E2E8F0;padding-top:8px">'
+    + (_neEditId ? '<button class="btn" style="margin-right:auto" onclick="neImprimir()" title="Imprimir a ficha ou a etiqueta deste objeto (imprime o que está gravado)">\ud83d\udda8 Imprimir</button>' : '')
     + '<button class="btn p" style="min-width:90px" onclick="neSalvar(true)">OK</button><button class="btn" onclick="fichaFechar()">Cancelar</button><button class="btn" onclick="neSalvar(false)">Aplicar</button></div>';
   document.getElementById('eq-ficha').classList.add('show');
   // (22/10/2026) Janela aberta com Tipo já definido (edição/repetir/tipo vindo da árvore): o select Sistema
@@ -3171,7 +3179,24 @@ function fichaBuscar(ev){
   const fn = window[_fichaNav.fn]; if (typeof fn === 'function') fn(_fichaNav.tipo === 'peca' ? hit.codigo : hit.id);
 }
 function fichaLimpar(){ const b = document.getElementById('mw-busca'); if (b) b.value = ''; }
+function otImprimirAberta(){
+  const o = _otAberta; if (!o || !o.id){ mostrarToast('Grave a OT antes de imprimir','warn'); return; }
+  imprimirDialogo('ots', { id: o.id, rot: (o.numero || 'OT') + ' — ' + (o.descricao || '') });
+}
+function neImprimir(){
+  if (!_neEditId){ mostrarToast('Grave o objeto antes de imprimir','warn'); return; }
+  const e = _eqFicha || {};
+  imprimirDialogo('frota', { id: _neEditId, rot: (e.codigo || '') + ' — ' + (e.descricao || '') });
+}
 function fichaImprimir(){
+  // (18/12/2026) na Ficha do Item o botão imprime a ficha do item (mesmo diálogo da lista), não a aba que está na janela
+  if (_fichaNav && _fichaNav.fn === 'abrirPeca' && _pcFicha && _pcFicha.codigo){
+    imprimirDialogo('alm', { id: _pcFicha.codigo, rot: _pcFicha.codigo + ' — ' + (_pcFicha.descricao || '') }); return;
+  }
+  janelaImprimir();
+}
+// imprime o que está na janela aberta (listas das sub-janelas do objeto, planos de manutenção)
+function janelaImprimir(){
   const c = document.getElementById('eq-ficha-corpo'); if (!c) return;
   const w = window.open('', '_blank'); if (!w){ mostrarToast('Bloqueador de pop-up impediu a impress\u00e3o','warn'); return; }
   w.document.write('<html><head><meta charset="UTF-8"><title>Garra Sistemas</title><style>body{font-family:system-ui,sans-serif;font-size:11px;padding:16px;color:#0F172A}table{border-collapse:collapse;width:100%}th,td{border:1px solid #CBD5E1;padding:3px 5px;text-align:left}.r{text-align:right}.mono{font-family:ui-monospace,monospace}.mwtop,.btn,button,input,select,textarea{display:none!important}.mwobj{margin:4px 0 10px;font-weight:700}.muted{color:#64748B}</style></head><body>'+c.innerHTML+'</body></html>');
@@ -3195,6 +3220,7 @@ async function equipSubsistemas(id){
         : '<div class="muted" style="padding:6px 4px">Solto (n\u00e3o montado). Use a janela do equipamento-pai para montar.</div>')
       + '<div class="dsec" style="margin-top:8px">Vida acumulada (soma dos per\u00edodos montado, inclusive o atual)</div>'
       + '<div style="padding:4px;font-weight:800;color:#1A2A5E;font-size:15px">'+(r.vida_acumulada||0).toLocaleString('pt-BR')+' h/km rodados'
+      + (r.aguardando_leitura ? ' <span class="muted" style="font-weight:400;font-size:11px">\u00b7 aguardando a primeira leitura do equipamento: o rodado come\u00e7a a contar a partir dela</span>' : '')
       + (r.n_renov ? ' <span class="chip '+(r.no_limite?'nr':'pe')+'" style="font-size:10px;margin-left:8px">'+(r.no_limite?'\u26a0 ':'')+r.n_renov+(r.limite?'/'+r.limite:'')+' renova\u00e7'+(r.n_renov>1?'\u00f5es':'\u00e3o')+'</span>' : '')+'</div>'
       // (22/10/2026) Vidas = hist\u00f3rico fatiado pelas OTs de renova\u00e7\u00e3o (recapagem/reforma); nada digitado na ficha
       + '<div class="dsec" style="margin-top:8px">Vidas (novo \u2192 1\u00aa renova\u00e7\u00e3o \u2192 2\u00aa\u2026) <span class="muted" style="font-weight:400;font-size:10px">renova\u00e7\u00e3o = OT encerrada com Tipo Trab. '+_esc((r.tipos_renovacao||[]).map(t=>t.codigo).filter(c=>String(c).length>1).join('/')||'R1')+' neste objeto</span></div>'
@@ -4531,6 +4557,7 @@ function renderJanelaOTs(){
     + '<button class="btn" title="Abrir OT selecionada" onclick="otwAbrir()">📂</button>'
     + '<button class="btn" title="Repetir OT selecionada (nova OT com os mesmos dados)" onclick="otwRepetir()">📄</button>'
     + '<button class="btn" title="Cancelar OT selecionada" onclick="otwCancelar()">✕</button>'
+    + '<button class="btn" title="Imprimir: ficha da OT selecionada ou das listadas" onclick="imprimirDialogo(\'otwin\')">🖨</button>'   // (18/12/2026)
     + '<span style="width:8px"></span>'
     + '<button class="btn" onclick="otwToggleDrop(\'otw-de\')">Estado OT ▾</button>'
     + '<div id="otw-de">'+chkE+'</div>'
@@ -5248,15 +5275,15 @@ async function verOTReal(id){
           // (16/11/2026) Emitir numa OT recém-criada FICA na ficha (recarregada "em curso"), igual às programadas/abertas.
           // Antes gravava, emitia e fechava a ficha — parecia que a OT tinha sumido.
           if (st === 'rascunho')
-            acoes = b('🖨 Emitir', "salvarOrigem(false,'em_andamento')", true)
+            acoes = b('📤 Emitir', "salvarOrigem(false,'em_andamento')", true)
               + ' ' + b('✖️ Cancelar', "otDescartar('"+o.id+"')");
           // (23/10/2026) Emitir, Aguardando e Retomar ficam na ficha (recarregada com o estado novo); Encerrar/Cancelar fecham
           else if (st === 'programada')
-            acoes = b('🖨 Emitir', "otStatusGravando('"+o.id+"','em_andamento')", true)
+            acoes = b('📤 Emitir', "otStatusGravando('"+o.id+"','em_andamento')", true)
               + (o.plano_id ? ' ' + b('🔁 Novo ciclo', "otNovoCiclo('"+o.id+"')") : '')
               + ' ' + b('✖️ Cancelar OT…', "otStatusGravando('"+o.id+"','cancelada')"+fecha);
           else if (st === 'aberta')
-            acoes = b('🖨 Emitir', "otStatusGravando('"+o.id+"','em_andamento')", true)
+            acoes = b('📤 Emitir', "otStatusGravando('"+o.id+"','em_andamento')", true)
               + ' ' + b('✖️ Cancelar OT…', "otStatusGravando('"+o.id+"','cancelada')"+fecha);
           else if (st === 'em_andamento')
             acoes = b('✔️ Encerrar…', "otStatusGravando('"+o.id+"','concluida')"+fecha, true)
@@ -5270,7 +5297,8 @@ async function verOTReal(id){
             acoes = b('↩️ Reabrir…', "otStatusGravando('"+o.id+"','em_andamento')"+fecha);
           // OK grava (descrição + Origem) e fecha — no rascunho também confirma (Programada); Aplicar grava e mantém
           const okAc = st === 'rascunho' ? "salvarOrigem(true,'programada')" : "salvarOrigem(true)";
-          const base = b('OK', okAc, true) + ' ' + b('Aplicar', "salvarOrigem(false)");
+          // (18/12/2026) Imprimir a ficha desta OT sem sair da janela (imprime o que está GRAVADO)
+          const base = b('OK', okAc, true) + ' ' + b('Aplicar', "salvarOrigem(false)") + ' ' + b('🖨 Imprimir', "otImprimirAberta()");
           return '<div style="display:flex;gap:8px;justify-content:space-between;margin-top:12px;border-top:1px solid #E2E8F0;padding-top:10px"><div>'+base+'</div><div>'+acoes+'</div></div>';
         })();
     document.getElementById('eq-ficha').classList.add('show');
@@ -6631,7 +6659,7 @@ async function salvarOrigem(fechar, promover){
   try {
     await mntFetch('/manutencao/api/ots/'+o.id, {method:'PATCH', body: JSON.stringify(body)});
     if (promover) await mntFetch('/manutencao/api/ots/'+o.id+'/status', {method:'PATCH', body: JSON.stringify({status: promover})});
-    mostrarToast(promover === 'em_andamento' ? '🖨 ' + (o.numero || 'OT') + ' emitida — em curso' : '✅ OT gravada','ok');
+    mostrarToast(promover === 'em_andamento' ? '📤 ' + (o.numero || 'OT') + ' emitida — em curso' : '✅ OT gravada','ok');
     if (fechar) { if (!otVoltarEquip()) document.getElementById('eq-ficha').classList.remove('show'); } else { await verOTReal(o.id); }
     carregarOTsReais(); carregarSemaforosReais();
   } catch(e){ mostrarToast('❌ '+e.message,'warn'); }
