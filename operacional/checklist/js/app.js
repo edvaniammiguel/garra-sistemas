@@ -1464,6 +1464,13 @@ function renderSubmissions() {
   if(statusF==='nc')subs=subs.filter(s=>countNC(s)>0);
   if(statusF==='archived')subs=subs.filter(s=>s.archived);
   if(statusF==='novo')subs=subs.filter(s=>s.synced!==false&&!s.vistoEm&&s.user!==currentUser?.login);
+  // (21/12/2026) intervalo de datas: compara o DIA do envio no fuso do aparelho (não o dia em UTC); "De" depois de "Até" é lido invertido
+  let deF=document.getElementById('filter-de')?.value||'',ateF=document.getElementById('filter-ate')?.value||'';
+  if(deF&&ateF&&deF>ateF){const t=deF;deF=ateF;ateF=t;}
+  if(deF||ateF){
+    const diaDe=s=>{const v=String(s.date||'');if(/^\d{4}-\d{2}-\d{2}$/.test(v))return v;const d=new Date(v);if(isNaN(d))return'';return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
+    subs=subs.filter(s=>{const dia=diaDe(s);return dia&&(!deF||dia>=deF)&&(!ateF||dia<=ateF);});
+  }
   const el=document.getElementById('submissions-list');
   if(!subs.length){el.innerHTML='<div class="empty-state"><div class="es-icon">📭</div>Nenhum envio encontrado.</div>';return;}
   const allCLs=DB.allCLs();

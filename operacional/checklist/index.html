@@ -216,6 +216,9 @@
           <option value="nc">⚠ Não Conforme</option>
           <option value="archived">📦 Equip. Removido</option>
         </select>
+        <!-- (21/12/2026) intervalo de datas do envio (dia do aparelho); vazio = sem limite -->
+        <label style="flex:1;min-width:150px;display:flex;align-items:center;gap:6px;font-family:var(--fb);font-size:12px;color:var(--gray)">De <input type="date" id="filter-de" onchange="renderSubmissions()" style="flex:1;min-width:0;padding:7px 10px;border:1.5px solid var(--gray-light);border-radius:var(--radius-sm);font-family:var(--fb);font-size:12px;color:var(--text);background:var(--white);outline:none" /></label>
+        <label style="flex:1;min-width:150px;display:flex;align-items:center;gap:6px;font-family:var(--fb);font-size:12px;color:var(--gray)">Até <input type="date" id="filter-ate" onchange="renderSubmissions()" style="flex:1;min-width:0;padding:7px 10px;border:1.5px solid var(--gray-light);border-radius:var(--radius-sm);font-family:var(--fb);font-size:12px;color:var(--text);background:var(--white);outline:none" /></label>
       </div>
       <div id="submissions-list" class="submissions-list"></div>
     </div>
