@@ -3430,8 +3430,8 @@ async function equipAbastecimentos(id){
     + '<div class="mfield" style="width:90px">Cupom<input id="ab-cupom" placeholder="Doc."></div>'
     + '<div class="mfield" style="width:128px">Data/hora<input id="ab-data" placeholder="dd/mm/aaaa hh:mm" inputmode="numeric" maxlength="16" autocomplete="off" oninput="abDataMascara(this)" title="Digite só os números: 2711202615 30 vira 27/11/2026 15:30. Vazio = agora."></div>'
     + '<div class="mfield" style="min-width:130px">Combust\u00edvel<select id="ab-comb">'+optComb+'</select></div>'
-    + '<div class="mfield" style="width:80px">Litros<input id="ab-litros" inputmode="decimal" placeholder="0,00"></div>'
-    + '<div class="mfield" style="width:80px">R$/L<input id="ab-preco" inputmode="decimal" placeholder="0,000"></div>'
+    + '<div class="mfield" style="width:80px">Litros<input id="ab-litros" inputmode="decimal" placeholder="0,00" onfocus="abValorMarcar()" oninput="abValorCalcular()"></div>'
+    + '<div class="mfield" style="width:80px">R$/L<input id="ab-preco" inputmode="decimal" placeholder="0,000" onfocus="abValorMarcar()" oninput="abValorCalcular()"></div>'
     + '<div class="mfield" style="width:90px">Valor<input id="ab-valor" inputmode="decimal" placeholder="0,00"></div>'
     + '<div class="mfield" style="width:110px">Leitura ('+un+')<input id="ab-leitura" inputmode="decimal" placeholder="vazio = \u00faltima"></div>'
     + '<button class="btn p" id="ab-btn" onclick="abSalvar(\''+id+'\')">\ud83d\udcbe Registrar</button>'
@@ -3454,6 +3454,48 @@ function abDataMascara(inp){
   if (d.length > 8) o += ' ' + d.slice(8, 10);
   if (d.length > 10) o += ':' + d.slice(10, 12);
   inp.value = o;
+}
+// (21/12/2026) ENTER PULA PARA O PRÓXIMO CAMPO ao lançar ou alterar a notinha (Posto → Cupom → Data/hora → Combustível →
+// Litros → R$/L → Valor → Leitura → botão Registrar/Salvar). No botão, o Enter grava (comportamento normal do botão).
+// Campo que não existe na janela (saída do galão) ou está escondido é pulado.
+const _AB_ORDEM = ['ab-posto', 'ab-cupom', 'ab-data', 'ab-comb', 'ab-litros', 'ab-preco', 'ab-valor', 'ab-leitura', 'ab-btn'];
+document.addEventListener('keydown', function(e){
+  if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  const i = _AB_ORDEM.indexOf(e.target && e.target.id);
+  if (i < 0 || i === _AB_ORDEM.length - 1) return;
+  for (let k = i + 1; k < _AB_ORDEM.length; k++){
+    const prox = document.getElementById(_AB_ORDEM[k]);
+    if (!prox || prox.disabled || prox.offsetParent === null) continue;
+    e.preventDefault();
+    prox.focus();
+    if (prox.tagName === 'INPUT' && prox.select) prox.select();
+    return;
+  }
+});
+// (21/12/2026) VALOR TOTAL NA HORA: Litros × R$/L preenche o Valor assim que os dois têm número (antes o total só
+// aparecia depois de Registrar, calculado pelo servidor). O Valor digitado à mão é respeitado: ao entrar em Litros ou
+// R$/L a tela vê se o Valor está vazio ou bate com a conta atual — só nesses casos ele acompanha a digitação.
+function _abNum(s){   // mesma leitura de número usada ao registrar: 1.234,56 · 1234.56 · 1.500
+  if (s == null || s === '') return null;
+  s = String(s).replace(/[^0-9,\.\-]/g, '');
+  if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = parseFloat(s); return isNaN(n) ? null : n;
+}
+function _abValorConta(){
+  const g = id => { const e = document.getElementById(id); return e ? _abNum(e.value) : null; };
+  const l = g('ab-litros'), p = g('ab-preco');
+  return (l > 0 && p > 0) ? Math.round(l * p * 100) / 100 : null;
+}
+function abValorMarcar(){
+  const c = document.getElementById('ab-valor'); if (!c) return;
+  const atual = _abNum(c.value), conta = _abValorConta();
+  c.dataset.auto = (!(atual > 0) || (conta !== null && Math.abs(atual - conta) < 0.011)) ? '1' : '';
+}
+function abValorCalcular(){
+  const c = document.getElementById('ab-valor'); if (!c || c.dataset.auto !== '1') return;
+  const conta = _abValorConta();
+  c.value = conta === null ? '' : conta.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 function _abDataOk(v){
   v = String(v || '').trim();
