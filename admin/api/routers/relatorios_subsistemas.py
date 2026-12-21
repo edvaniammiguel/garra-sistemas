@@ -24,6 +24,7 @@ a linha sai como "sem referência" (não se inventa prazo).
 
 Este arquivo não importa routers/relatorios.py no topo (quem importa é ele), para não fechar um ciclo.
 """
+import re
 from datetime import date as _date, datetime as _dt, timedelta as _td
 
 from core.db import ajard_query
@@ -119,8 +120,14 @@ async def _componentes(F):
     return comps, por_comp, mont
 
 
+_ESTEPE = re.compile(r"estepe|step", re.I)
+
+
 def _rodado(m):
     """quanto o componente rodou numa montagem (None quando falta leitura)"""
+    # (21/12/2026) estepe não roda: está no equipamento, mas parado — o período conta zero (mesma regra da janela Subsistemas)
+    if _ESTEPE.search(str(m.get("posicao") or "")):
+        return 0.0
     ini = m["leitura_pai_montagem"]
     if ini is None:
         return None

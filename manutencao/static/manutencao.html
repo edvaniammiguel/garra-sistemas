@@ -2652,6 +2652,7 @@ async function novoEquipMW(copiarDe, editar){
     + fld('Pai', '<select id="ne-pai"><option value="">(nenhum \u2014 objeto de topo)</option>'+pais.map(e=>'<option value="'+e.id+'"'+(String(e.id)===String(base.equipamento_pai||'')?' selected':'')+'>'+_esc(e.codigo)+' \u2014 '+_esc(e.descricao||'')+'</option>').join('')+'</select>')
     + fld('Sistema', '<div style="display:flex;gap:4px;align-items:center">'+sel('ne-sis', _mwDom.sistemas, sisAtivo, 'codigo','nome')+'</div>')
     + fld('C. Custo', sel('ne-cc', _mwDom.ccs, base.centro_custo, 'codigo','nome'))
+    + fld('Posi\u00e7\u00e3o (no pai)', _selLista('posicoes', 'id="ne-pos"', base.posicao||'', 'nome'))   // (21/12/2026) veio da aba Info. Complementares: anda junto com o Pai (ex.: Estepe)
     + fld('Localiza\u00e7\u00e3o', '<div style="display:flex;gap:4px">'+'<input id="ne-loc" value="'+_esc(base.localizacao||'')+'" readonly placeholder="escolher pelo bot\u00e3o \u2192" style="background:#F8FAFC;cursor:pointer" onclick="neSeletor(\'loc\')" title="Escolher na lista de localiza\u00e7\u00f5es">'+'<button class="btn" title="Localiza\u00e7\u00f5es (almoxarifados) \u2014 escolher ou criar" onclick="neSeletor(\'loc\')">\u2026</button></div>')
     + fld('Operador/motorista', '<div style="display:flex;gap:4px">'+sel('ne-op', _mwDom.operadores, base.operador_responsavel_id, 'id','nome')+'<button class="btn" title="Colaboradores \u2014 escolher ou cadastrar" onclick="neSeletor(\'op\')">\u2026</button></div>')
     + fld('Desde', inp('ne-desde', editar ? (base.operador_desde ? String(base.operador_desde).slice(0,10) : '') : _isoLocal(new Date()), '', 'date'))
@@ -2685,7 +2686,7 @@ async function novoEquipMW(copiarDe, editar){
     // aba 3 — Info. Complementares
     + '<div class="ne-pane" id="ne-p3"><div style="display:flex;gap:8px;flex-wrap:wrap">'
     + (true ? '' : fld('Criticidade','<select id="ne-crit">'+['','normal','alta','critica'].map(c=>'<option value="'+c+'"'+((base.criticidade||'')===c?' selected':'')+'>'+(c||'\u2014')+'</option>').join('')+'</select>',1))
-    + fld('Posi\u00e7\u00e3o (no pai)', _selLista('posicoes', 'id="ne-pos"', base.posicao||'', 'nome'),1)   // (20/11/2026)
+    + '<div class="muted" style="font-size:11px">A Posi\u00e7\u00e3o (no pai) passou para a aba Identifica\u00e7\u00e3o, abaixo do C. Custo.</div>'   // (21/12/2026)
     + '</div></div>'
     // aba 4 — Notas
     + '<div class="ne-pane" id="ne-p4">'+fld('Observa\u00e7\u00f5es gerais do objeto (texto fixo do cadastro)','<textarea id="ne-notas" rows="2" style="width:100%;font-size:12px;padding:6px;border:1px solid #CBD5E1;border-radius:6px" placeholder="ex.: m\u00e1quina alugada com op\u00e7\u00e3o de compra \u00b7 chave reserva no escrit\u00f3rio\u2026"></textarea>')+'</div>'

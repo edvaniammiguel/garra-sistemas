@@ -7585,6 +7585,14 @@ def _leitura_de(eq):
 # Regra (decisão da Edvania): com leitura, a partida é a leitura do dia; sem leitura (vazia ou zero), a partida é
 # a PRIMEIRA leitura que chegar depois da montagem. Exceção: prancha (categoria 'prancha') — o km dela nasce do
 # zero e só soma o que o cavalo roda, então a partida dos pneus dela é zero mesmo.
+# (21/12/2026) ESTEPE NÃO RODA: pneu na posição "Estepe" está no equipamento mas parado — o km/hora do equipamento
+# não conta para a vida dele (antes somava como qualquer pneu montado e distorcia a vida e o R$/km). A regra é a mesma
+# da tela (linha "Estepe" abaixo do desenho): posição com "estepe" ou "step" no nome. Trocar a posição (pela ficha ou
+# montando de novo) FECHA o período e abre outro, para o tempo de roda e o tempo de estepe ficarem separados.
+def _eh_estepe(posicao):
+    return bool(re.search(r"estepe|step", str(posicao or ""), re.I))
+
+
 def _partida_de(pai):
     """Leitura de partida para uma montagem feita agora neste pai. None = aguarda a primeira leitura."""
     v = _leitura_de(dict(pai))
@@ -7604,11 +7612,11 @@ async def _montagem_conferir(comp_id, uid=None, obs=None):
     pai_id = c["equipamento_pai"]
     tem = False
     for a in abertas:
-        if pai_id and str(a["pai_id"]) == str(pai_id):
+        if pai_id and str(a["pai_id"]) == str(pai_id) and (a["posicao"] or "") == (c["posicao"] or ""):
             tem = True
-            if (a["posicao"] or "") != (c["posicao"] or ""):
-                await ajard_query("UPDATE manutencao.montagens SET posicao=%s WHERE id=%s", (c["posicao"], a["id"]), fetch="none")
             continue
+        # (21/12/2026) mesmo pai com OUTRA posição (rodízio, virou estepe, estepe entrou em uso): fecha este período
+        # com a leitura de agora e abre outro abaixo — o histórico separa cada posição e o estepe para de contar
         antigo = await ajard_query(
             "SELECT medicao, horimetro_atual, km_atual FROM operacional.equipamentos WHERE id=%s", (a["pai_id"],), fetch="one")
         await ajard_query(
@@ -7841,7 +7849,10 @@ async def subsistemas(eq_id: str, _auth=Depends(verificar_manutencao)):
     leit_pai_atual = _leitura_de({"medicao": eu["pai_medicao"], "horimetro_atual": eu["pai_horimetro"], "km_atual": eu["pai_km"]}) if eu["pai_id"] else None
     for h in hist:
         rodado = None
-        if h["leitura_pai_montagem"] is not None and h["leitura_pai_desmontagem"] is not None:
+        estepe = _eh_estepe(h["posicao"])      # (21/12/2026) estepe não roda: o período conta zero
+        if estepe:
+            rodado = 0.0
+        elif h["leitura_pai_montagem"] is not None and h["leitura_pai_desmontagem"] is not None:
             rodado = float(h["leitura_pai_desmontagem"]) - float(h["leitura_pai_montagem"])
         elif h["leitura_pai_montagem"] is not None and h["data_desmontagem"] is None and leit_pai_atual is not None:
             rodado = leit_pai_atual - float(h["leitura_pai_montagem"])
@@ -7852,9 +7863,9 @@ async def subsistemas(eq_id: str, _auth=Depends(verificar_manutencao)):
             "montagem": h["data_montagem"].isoformat() if h["data_montagem"] else None,
             "desmontagem": h["data_desmontagem"].isoformat() if h["data_desmontagem"] else None,
             "_desmontagem": h["data_desmontagem"],
-            "rodado": rodado, "em_curso": h["data_desmontagem"] is None,
+            "rodado": rodado, "em_curso": h["data_desmontagem"] is None, "estepe": estepe,
             # (18/12/2026) montado num equipamento que ainda não tinha leitura: conta a partir da primeira que chegar
-            "aguardando": h["data_desmontagem"] is None and h["leitura_pai_montagem"] is None})
+            "aguardando": (not estepe) and h["data_desmontagem"] is None and h["leitura_pai_montagem"] is None})
     # (22/10/2026) renovações (OTs R encerradas) e vidas do componente
     tipos_ren = await _tipos_renovacao()
     renovs = (await _renovacoes_por_objeto(tipos_ren, [eq_id])).get(str(eu["id"]), [])

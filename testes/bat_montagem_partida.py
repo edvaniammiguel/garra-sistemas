@@ -97,7 +97,7 @@ def cadastro_vazio_com_leitura_anterior():
     # cavalo com cadastro vazio, mas com uma leitura conhecida de 508.850 (como a OT do CR-07 em 16/11)
     sql("insert into operacional.abastecimentos (equipamento_id, data, leitura) values ($1::uuid, now() - interval '30 days', 508850)", EST["cam"])
     status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['cam']}/montar", {"componente_id": EST["pra"], "posicao": "Engate", "forcar": True}), 200, "engatar a prancha")
-    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['pra']}/montar", {"componente_id": EST["p4"], "posicao": "Estepe", "forcar": True}), 200, "pneu na prancha")
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['pra']}/montar", {"componente_id": EST["p4"], "posicao": "Eixo 1 esquerdo", "forcar": True}), 200, "pneu na prancha")
     status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['cam']}/montar", {"componente_id": EST["p3"], "posicao": "Dianteiro direito", "forcar": True}), 200, "pneu no cavalo")
     sql("insert into operacional.abastecimentos (equipamento_id, data, leitura) values ($1::uuid, now() + interval '1 minute', 509216)", EST["cam"])
     _km(509216)
@@ -115,7 +115,7 @@ def cadastro_vazio_com_leitura_anterior():
 @teste("Montagem e partida", "pneu de prancha: partida zero, e o rodado é o que a prancha somou do cavalo")
 def pneu_de_prancha():
     _limpar()
-    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['pra']}/montar", {"componente_id": EST["p4"], "posicao": "Estepe", "forcar": True}), 200, "montar na prancha sem km")
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['pra']}/montar", {"componente_id": EST["p4"], "posicao": "Eixo 1 esquerdo", "forcar": True}), 200, "montar na prancha sem km")
     perto(float(_montagens("p4")[0]["partida"]), 0, "partida do pneu da prancha")
     igual(_sub("p4")["aguardando_leitura"], False, "prancha não aguarda leitura própria")
     # engata no cavalo e o cavalo roda 300 km (duas leituras): a prancha soma a diferença
@@ -124,4 +124,43 @@ def pneu_de_prancha():
     _km(1300)
     perto(float(sql1("select km_atual from operacional.equipamentos where id=$1::uuid", EST["pra"])["km_atual"]), 300, "km da prancha")
     perto(_sub("p4")["vida_acumulada"], 300, "rodado do pneu da prancha")
+    _limpar()
+
+
+@teste("Montagem e partida", "estepe não roda: na posição Estepe o km do caminhão não conta, e trocar a posição separa os períodos")
+def estepe_nao_conta_km():
+    # (21/12/2026) o estepe está no caminhão mas parado; antes somava km como qualquer pneu montado
+    EST["cam"] = equipamento_bat(CAM)
+    for k, c in (("p1", P1), ("p2", P2)):
+        EST[k] = equipamento_bat(c)
+    EST["pra"], EST["p3"], EST["p4"] = equipamento_bat(PRA), equipamento_bat(P3), equipamento_bat(P4)
+    _limpar()
+    ficha = lambda k, corpo: status(chamar("admin", "PATCH", f"/manutencao/api/equipamentos/{EST[k]}/ficha", corpo), 200, "gravar a ficha de " + k)
+    _km(1000)
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['cam']}/montar", {"componente_id": EST["p1"], "posicao": "Dianteiro direito", "forcar": True}), 200, "montar na roda")
+    status(chamar("admin", "POST", f"/manutencao/api/equipamentos/{EST['cam']}/montar", {"componente_id": EST["p2"], "posicao": "Estepe", "forcar": True}), 200, "montar como estepe")
+    _km(1500)
+    perto(_sub("p1")["vida_acumulada"], 500, "pneu na roda roda os 500 km")
+    r = _sub("p2")
+    perto(r["vida_acumulada"], 0, "estepe não soma km")
+    igual(r["aguardando_leitura"], False, "estepe não fica aguardando leitura")
+    assert r["historico"][0].get("estepe") is True, "o período de estepe não veio marcado"
+    # o pneu da roda vira estepe pela ficha: o período de roda fecha com 500 e abre outro, de estepe
+    ficha("p1", {"posicao": "Estepe"})
+    m = _montagens("p1")
+    igual(len(m), 2, "trocar a posição abriu um segundo período")
+    assert m[0]["saiu"] is not None and m[1]["saiu"] is None, "o período de roda não foi fechado"
+    _km(2500)
+    r = _sub("p1")
+    perto(r["vida_acumulada"], 500, "vida parada enquanto é estepe (caminhão rodou mais 1000)")
+    perto(sum(float(h["rodado"] or 0) for h in r["historico"] if not h["estepe"]), 500, "km só no período de roda")
+    # o estepe entra em uso: volta a contar a partir da leitura do dia
+    ficha("p1", {"posicao": "Dianteiro esquerdo"})
+    _km(2700)
+    r = _sub("p1")
+    perto(r["vida_acumulada"], 700, "voltou para a roda: 500 + 200")
+    igual(len(_montagens("p1")), 3, "três períodos: roda, estepe, roda")
+    # gravar a ficha de novo sem mudar a posição não cria período
+    ficha("p1", {"posicao": "Dianteiro esquerdo"})
+    igual(len(_montagens("p1")), 3, "regravar a mesma posição não duplica")
     _limpar()
