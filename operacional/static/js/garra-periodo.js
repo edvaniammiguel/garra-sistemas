@@ -36,7 +36,10 @@
 .gp-corpo{display:flex;align-items:flex-start;gap:16px}
 .gp-nav{border:1.5px solid #CBD5E1;background:#fff;border-radius:6px;width:30px;height:30px;cursor:pointer;
   font-size:16px;line-height:1;color:${AZUL};flex-shrink:0;margin-top:22px}
-.gp-mes-tit{text-align:center;font-size:13px;font-weight:700;margin-bottom:6px}
+.gp-mes-tit{display:flex;align-items:center;justify-content:center;min-height:26px;font-size:13px;font-weight:700;margin-bottom:6px}
+.gp-mes-tit select{border:1.5px solid #CBD5E1;background:#fff;border-radius:6px;padding:2px 4px;font:inherit;font-weight:700;
+  color:${AZUL};cursor:pointer;margin:0 2px}
+.gp-mes-tit select:hover,.gp-mes-tit select:focus{border-color:${LARANJA};outline:none}
 .gp-grade{display:grid;grid-template-columns:repeat(7,32px);gap:2px 0}
 .gp-sem{height:22px;display:flex;align-items:center;justify-content:center;font-size:11px;color:#64748B;font-weight:600}
 .gp-dia{height:30px;display:flex;align-items:center;justify-content:center;font-size:13px;cursor:pointer;border-radius:6px}
@@ -94,6 +97,13 @@ input.gp-invalido{border-color:#DC2626 !important}`;
     pop.className = 'gp-pop hidden';
     pop.addEventListener('mousedown', e => e.preventDefault());   // não tira o foco do campo
     pop.addEventListener('click', aoClicar);
+    // (21/12/2026) listas de mês e ano no título: pulam direto para o mês escolhido, sem perder o 1º clique
+    pop.addEventListener('change', e => {
+      if (!ativo || !e.target.matches('[data-gp-mes],[data-gp-ano]')) return;
+      const sm = pop.querySelector('[data-gp-mes]'), sa = pop.querySelector('[data-gp-ano]');
+      base = new Date(Number(sa.value), Number(sm.value), 1);
+      desenhar();
+    });
     document.body.appendChild(pop);
     document.addEventListener('mousedown', e => {
       if (ativo && !pop.contains(e.target) && e.target !== ativo.campo) fechar();
@@ -102,9 +112,22 @@ input.gp-invalido{border-color:#DC2626 !important}`;
     window.addEventListener('resize', () => { if (ativo) fechar(); });
   }
 
-  function htmlMes(ref) {
+  // (21/12/2026) IR DIRETO A UM MÊS/ANO: no 1º mês do calendário o título vira duas listas (mês e ano).
+  // Antes só havia as setas, um mês por clique — escolher de março a agosto pedia muitos cliques.
+  // O 1º clique (início) continua marcado enquanto se troca de mês: clica o dia, troca o mês, clica o último dia.
+  function tituloMes(y, m, comListas) {
+    if (!comListas) return `${MESES[m]} ${y}`;
+    const anoHoje = new Date().getFullYear();
+    const a0 = Math.min(y, anoHoje - 6), a1 = Math.max(y, anoHoje + 2);
+    let anos = '';
+    for (let a = a1; a >= a0; a--) anos += `<option value="${a}"${a === y ? ' selected' : ''}>${a}</option>`;
+    return `<select data-gp-mes aria-label="Mês">${MESES.map((n, i) => `<option value="${i}"${i === m ? ' selected' : ''}>${n}</option>`).join('')}</select>` +
+           `<select data-gp-ano aria-label="Ano">${anos}</select>`;
+  }
+
+  function htmlMes(ref, comListas) {
     const y = ref.getFullYear(), m = ref.getMonth(), h = hoje();
-    let s = `<div><div class="gp-mes-tit">${MESES[m]} ${y}</div><div class="gp-grade">`;
+    let s = `<div><div class="gp-mes-tit">${tituloMes(y, m, comListas)}</div><div class="gp-grade">`;
     'DSTQQSS'.split('').forEach(c => { s += `<div class="gp-sem">${c}</div>`; });
     const p = new Date(y, m, 1);
     for (let i = 0; i < p.getDay(); i++) s += '<div class="gp-dia gp-fora"></div>';
@@ -132,7 +155,7 @@ input.gp-invalido{border-color:#DC2626 !important}`;
     pop.innerHTML =
       (unico ? '' : `<div class="gp-atalhos">${ATALHOS.map((a, i) => `<button type="button" data-gp-atalho="${i}">${a[0]}</button>`).join('')}</div>`) +
       `<div class="gp-corpo"><button type="button" class="gp-nav" data-gp-nav="-1" aria-label="Mês anterior">‹</button>` +
-      htmlMes(base) + (doisMeses ? htmlMes(prox) : '') +
+      htmlMes(base, true) + (doisMeses ? htmlMes(prox) : '') +
       `<button type="button" class="gp-nav" data-gp-nav="1" aria-label="Próximo mês">›</button></div>` +
       `<div class="gp-rodape"><span>${msg}</span>${unico ? '' : '<button type="button" class="gp-limpar" data-gp-limpar>Limpar</button>'}</div>`;
   }
