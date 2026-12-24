@@ -1568,6 +1568,19 @@ function _plfSync(){
   if (document.querySelector('.plf-ou-row')) d.ou = colhe('plf-ou-row', [{k:'fornecedor',cls:'f'},{k:'descricao',cls:'d'},{k:'custo',cls:'c'},{k:'rubrica',cls:'r'}]);
   if (document.querySelector('.plf-fe-row')) d.fe = colhe('plf-fe-row', [{k:'tipo',cls:'f'},{k:'qtd',cls:'h'}]);
 }
+// (23/12/2026) ENTER COM A LISTA DE PEÇAS ABERTA: escolhe a primeira sugestão e vai para a Quantidade
+// (a Entrada por documento já fazia isso por conta própria — fica de fora aqui). Roda antes do "Enter pula de campo".
+document.addEventListener('keydown', function(e){
+  if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey) return;
+  const box = document.getElementById('pc-ac-box'), el = e.target;
+  if (!box || box.style.display === 'none' || box._alvo !== el || el.closest('#ent-doc')) return;
+  const it = box.querySelector('.pc-ac-it');
+  if (!it) { box.style.display = 'none'; return; }
+  e.preventDefault();
+  it.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  const row = el.closest('.plf-pc-row, .bb-pc-row'), h = row && row.querySelector('.h');
+  if (h) { h.focus(); if (h.select) h.select(); }
+}, true);
 let _pcAcTimer = null;
 function _pcAcBox(){
   let b = document.getElementById('pc-ac-box');
@@ -1581,7 +1594,7 @@ function _pcAcBox(){
       const row = b._alvo && b._alvo.closest('.plf-pc-row, .bb-pc-row'); if (!row) return;
       row.querySelector('.f').value = it.dataset.c;
       row.querySelector('.d').value = it.dataset.d;
-      row.querySelector('.c').value = it.dataset.u || 'UN';
+      _unSet(row.querySelector('.c'), it.dataset.u || 'UN');   // (23/12/2026) na OT a UN é lista do Parametrizar
       if (it.dataset.v !== '') row.querySelector('.v').value = it.dataset.v;
       row._custoMedio = it.dataset.v; row._pecaCusto = it.dataset.c;   // (26/11/2026) saída do armazém usa sempre este custo
       if (row.closest('#ot-saida')) otSaidaCustoTrava(row);
@@ -5868,7 +5881,7 @@ async function otSaidaSubstituto(row, cod){
 }
 function otSaidaUsarSubst(a){
   const row = a.closest('.plf-pc-row'); if (!row) return;
-  row.querySelector('.f').value = a.dataset.c; row.querySelector('.d').value = a.dataset.d; row.querySelector('.c').value = a.dataset.u || 'UN';
+  row.querySelector('.f').value = a.dataset.c; row.querySelector('.d').value = a.dataset.d; _unSet(row.querySelector('.c'), a.dataset.u || 'UN');
   row.querySelector('.aviso').textContent = '';
   otSaidaCustoTrava(row);   // (26/11/2026) custo médio do substituto
   pcSaldoInfo(row, a.dataset.c);
@@ -5883,7 +5896,7 @@ function entPecaNova(texto){
     b.style.zIndex = 9998;
     const row = b._rowAtiva || b.querySelector('#ent-itens .plf-pc-row'); if (!row) return;
     row.querySelector('.f').value = p.codigo; row.querySelector('.d').value = p.descricao;
-    row.querySelector('.c').value = p.unidade || 'UN';
+    _unSet(row.querySelector('.c'), p.unidade || 'UN');
     if (p.custo_medio && !row.querySelector('.v').value) row.querySelector('.v').value = p.custo_medio;
     pcTotLinha(row.querySelector('.h')); entradaTotal();
     const h = row.querySelector('.h'); if (h) { h.focus(); h.select(); }
@@ -5899,7 +5912,7 @@ function otPecaNova(texto){
     const b = document.getElementById('ot-saida') || document.getElementById('ot-aplic'); if (!b) return;
     const row = b._rowAtiva || b.querySelector('.plf-pc-row'); if (!row) return;
     row.querySelector('.f').value = p.codigo; row.querySelector('.d').value = p.descricao;
-    row.querySelector('.c').value = p.unidade || 'UN';
+    _unSet(row.querySelector('.c'), p.unidade || 'UN');
     if (p.custo_medio) row.querySelector('.v').value = p.custo_medio;
     row._familia = p.familia_codigo || ''; row._saldos = {};
     row._pecaCusto = p.codigo; row._custoMedio = p.custo_medio != null && p.custo_medio !== '' ? String(parseFloat(p.custo_medio)) : '';   // (26/11/2026)
@@ -5919,7 +5932,7 @@ function otSaidaModo(m){
   const dw = b.querySelector('.doc-wrap'), aw = b.querySelector('.alm-wrap');
   if (dw) dw.style.display = direta ? '' : 'none';
   if (aw) aw.style.display = direta ? 'none' : '';
-  b.querySelectorAll('.plf-pc-row').forEach(row => { const c = row.querySelector('.c'); if (c) { c.readOnly = !direta; c.style.background = direta ? '' : '#F8FAFC'; } otSaidaCustoTrava(row); otSaidaRubRow(row); });
+  b.querySelectorAll('.plf-pc-row').forEach(row => { const c = row.querySelector('.c'); if (c) { if (c.tagName === 'SELECT') c.disabled = !direta; else c.readOnly = !direta; c.style.background = direta ? '' : '#F8FAFC'; } otSaidaCustoTrava(row); otSaidaRubRow(row); });
   const ok = b.querySelector('.btn-ok'); if (ok) ok.textContent = direta ? 'Confirmar (aplicação directa)' : 'Confirmar (saída do armazém)';
   otSaidaChecar();
 }
@@ -5977,13 +5990,32 @@ function otSaidaCustoTrava(row){
   if (av) av.textContent = (!direta && escolhida && !row._custoMedio) ? 'Peça sem custo médio no catálogo — a baixa sai sem valor. Corrija o custo médio na ficha da peça.'
                          : (!direta && !!cod && !escolhida) ? 'Escolha a peça na lista para trazer o custo médio.' : '';
 }
+// (23/12/2026) UNIDADE VEM DO PARAMETRIZAR: na janela Inserir peça a UN deixou de ser digitada — é a lista de
+// Parametrizar › Unidades de medida (a mesma da ficha da peça). Peça antiga com unidade fora da lista: a unidade
+// dela aparece como opção extra, para não ser trocada sem ninguém ver.
+function _unOpcoes(atual){
+  const cods = (_lstCache.unidades || []).map(u => String(u.codigo || '').trim()).filter(Boolean);
+  if (!cods.length) cods.push('UN');
+  const a = String(atual || '').trim();
+  if (a && !cods.some(c => c.toUpperCase() === a.toUpperCase())) cods.push(a);
+  return cods.map(c => '<option value="'+_esc(c)+'"'+(c.toUpperCase() === a.toUpperCase() ? ' selected' : '')+'>'+_esc(c)+'</option>').join('');
+}
+function _unSet(campo, valor){   // serve para o campo antigo (input) e para a lista (select)
+  if (!campo) return;
+  const v = String(valor || 'UN').trim() || 'UN';
+  if (campo.tagName === 'SELECT'){
+    let op = [...campo.options].find(o => o.value.toUpperCase() === v.toUpperCase());
+    if (!op){ op = document.createElement('option'); op.value = v; op.textContent = v; campo.appendChild(op); }
+    campo.value = op.value;
+  } else campo.value = v;
+}
 function otSaidaLinhaHtml(){
   return '<div class="plf-pc-row" style="border:1px solid #E2E8F0;border-radius:6px;padding:6px 8px;margin-top:6px;background:#fff">'
     + '<div style="display:flex;gap:6px;align-items:flex-end">'
     + '<div class="mfield" style="flex:1.1">Peça<div style="display:flex;gap:4px"><input class="f" style="flex:1" placeholder="código ou descrição" oninput="pcSugerir(this)" onchange="otSaidaCustoTrava(this.closest(\'.plf-pc-row\'))" onfocus="this.closest(\'#ot-saida\')._rowAtiva=this.closest(\'.plf-pc-row\')" autocomplete="off"><button class="btn" title="Cadastrar peça nova sem sair da OT" onclick="document.getElementById(\'ot-saida\')._rowAtiva=this.closest(\'.plf-pc-row\');otPecaNova(this.parentElement.querySelector(\'.f\').value.trim())">➕</button></div></div>'
     + '<div class="mfield" style="flex:1.3">Descrição<input class="d" oninput="pcSugerir(this)" onfocus="this.closest(\'#ot-saida\')._rowAtiva=this.closest(\'.plf-pc-row\')" autocomplete="off"></div>'
     + '<div class="mfield" style="width:62px">Quant.<input class="h" type="number" step="0.5" oninput="pcTotLinha(this);otSaidaChecar()"></div>'
-    + '<div class="mfield" style="width:48px">UN<input class="c" value="UN"></div>'
+    + '<div class="mfield" style="width:70px">UN<select class="c" title="Unidades cadastradas em Parametrizar \u203a Unidades de medida">'+_unOpcoes('UN')+'</select></div>'   // (23/12/2026) era digitação livre'
     + '<div class="mfield" style="width:80px">Custo un.<input class="v" type="number" step="0.01" oninput="pcTotLinha(this);otSaidaChecar()"></div>'
     + '<div class="mfield" style="width:78px">Total<div class="t" style="padding:6px 0;font-weight:700;color:#1A2A5E">—</div></div>'
     + '<span style="cursor:pointer;color:#B91C1C;padding:0 2px 8px;font-size:14px" title="Remover este item" onclick="otSaidaRemLinha(this)">✕</span>'
@@ -6025,7 +6057,7 @@ function otSaidaAbrir(){
     + '</div>'
     + '<div class="panel doc-wrap"><div class="dsec" style="margin-top:0">Documento de custo</div><div style="display:flex;gap:8px;flex-wrap:wrap">'
     +   '<div class="mfield" style="width:150px">Tipo de documento<select class="doctipo">'+_tiposDocOpts('03')+'</select></div>'
-    +   '<div class="mfield" style="width:130px">Nº documento *<input class="ref" placeholder="ex.: 887" oninput="const d=this.parentNode.querySelector(\'.ref-dica\'); if(d) d.textContent=\'\'"><div class="ref-dica muted" style="font-size:10px;line-height:1.2;margin-top:2px"></div>'
+    +   '<div class="mfield" style="width:130px">Nº documento *<input class="ref" placeholder="ex.: 887" oninput="const d=this.parentNode.querySelector(\'.ref-dica\'); if(d) d.textContent=\'\'; otSaidaDataDaNota()"><div class="ref-dica muted" style="font-size:10px;line-height:1.2;margin-top:2px"></div>'
     +     '<div style="font-size:10px;line-height:1.2;margin-top:2px"><span class="muted">sem nota?</span> <span style="cursor:pointer;color:#1A2A5E;text-decoration:underline" title="Compra sem nota: o número do documento fica sendo a data" onclick="otSaidaDocData()">usar a data</span></div></div>'
     +   '<div class="mfield" style="width:135px">Data da nota<input class="dtnota" type="date" value="'+_isoLocal(new Date())+'" max="'+_isoLocal(new Date())+'" title="Data que está na nota/cupom — pode ser anterior a hoje. Várias notinhas na mesma OT: lance uma de cada vez, cada uma com a sua data."></div>'
     +   '<div class="mfield" style="flex:1;min-width:220px">Fornecedor<select class="forn" onchange="otSaidaDocDoForn()">'+fornOpts+'</select></div>'
@@ -6040,7 +6072,7 @@ function otSaidaAbrir(){
     + '<button class="btn p btn-ok" onclick="otSaidaOK()">Confirmar</button></span></div></div>';
   b.style.display = 'flex';
   otSaidaDocDoForn();      // (24/11/2026) já abre com a última nota do fornecedor principal da OT, se houver
-  _rubricas().then(() => { otSaidaAddLinha(); });
+  Promise.all([_rubricas(), _lista('unidades')]).then(() => { otSaidaAddLinha(); });   // (23/12/2026) a lista de unidades vem antes da 1ª linha
 }
 // (24/11/2026) O nº do documento SEGUE O FORNECEDOR: trocou o fornecedor, é outra notinha.
 //  · fornecedor que já tem nota lançada (aplicação direta) NESTA OT → vem o nº da última nota dele, com o tipo de documento;
@@ -6058,6 +6090,33 @@ function otSaidaDocDoForn(){
   ref.value = ult ? String(ult.documento).trim() : '';
   if (ult && tipo && ult.documento_tipo && [...tipo.options].some(o => o.value === ult.documento_tipo)) tipo.value = ult.documento_tipo;
   if (dica) dica.textContent = ult ? 'última nota deste fornecedor nesta OT' : '';
+  otSaidaDataDaNota();     // (23/12/2026) a data da nota vem junto com o número
+}
+// (23/12/2026) MESMA NOTA, MESMA DATA: se o nº do documento já foi lançado nesta OT (mesmo fornecedor, quando há um escolhido),
+// a Data da nota vem da nota gravada — antes só o número vinha e a data ficava em hoje, obrigando a corrigir a cada peça.
+// Número que não bate com nenhuma nota da OT: a data fica como está (não volta para hoje, para não desfazer o que foi digitado).
+function otSaidaDataDaNota(){
+  const b = document.getElementById('ot-saida'); if (!b) return;
+  const ref = b.querySelector('input.ref'), dt = b.querySelector('input.dtnota'), dica = b.querySelector('.ref-dica');
+  if (!ref || !dt) return;
+  const num = String(ref.value || '').trim().toLowerCase(); if (!num) return;
+  const forn = (b.querySelector('select.forn') || {}).value || '';
+  let achou = null;
+  (((_otPc || {}).cons || {}).itens || []).forEach(i => {      // ordem de lançamento: fica o mais recente
+    if (String(i.documento || '').trim().toLowerCase() !== num || !i.data_documento) return;
+    if (forn && String(i.fornecedor_id || '') !== String(forn)) return;
+    achou = i;
+  });
+  if (!achou) {
+    // nota NOVA: se a data que está no campo foi puxada de outra nota (e ninguém mexeu nela), volta para hoje
+    if (dt.dataset.puxada && dt.value === dt.dataset.puxada) dt.value = _isoLocal(new Date());
+    dt.dataset.puxada = '';
+    return;
+  }
+  const iso = String(achou.data_documento).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+  dt.value = iso; dt.dataset.puxada = iso;
+  if (dica) dica.textContent = 'nota já lançada nesta OT \u2014 data ' + iso.split('-').reverse().join('/');
 }
 function otSaidaRubRow(row){
   // conta sugerida pela origem + classe da peça (editável)
@@ -10931,5 +10990,6 @@ document.addEventListener('DOMContentLoaded', function(){
   try { const pc = (window._LINK_Q || new URLSearchParams(location.search)).get('peca'); if (pc) { history.replaceState(null, '', location.pathname); showModule('alm'); setTimeout(() => { mwSel('alm', pc); abrirPeca(pc); }, 600); } } catch(e){}
 });
 </script>
+<script src="/operacional/static/js/garra-enter.js?v=20261223-1"></script><!-- (23/12/2026) Enter pula para o próximo campo nas janelas e formulários -->
 </body>
 </html>

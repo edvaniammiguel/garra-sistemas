@@ -174,7 +174,7 @@ button:disabled, select:disabled, input:disabled, fieldset:disabled *, [aria-dis
   </div>
 
   <!-- ═══ NOVA OC ═══ -->
-  <div class="tela" id="tela-nova">
+  <div class="tela" id="tela-nova" data-enter="form">
     <div class="panel">
       <h3 id="nova-titulo">＋ Nova Ordem de Compra</h3>
       <div class="fld"><label>Setor *</label><div class="chip-row" id="n-setores"></div></div>
@@ -1454,5 +1454,6 @@ async function _criarSetor(){
 <!-- (05/11/2026) tour guiado "▶ Como fazer" — motor + roteiros desta tela -->
 <script src="/operacional/static/js/guia.js"></script>
 <script src="/operacional/static/js/guias-compras.js"></script>
+<script src="/operacional/static/js/garra-enter.js?v=20261223-1"></script><!-- (23/12/2026) Enter pula para o próximo campo nas janelas e formulários -->
 </body>
 </html>

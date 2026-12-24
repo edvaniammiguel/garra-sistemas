@@ -99,3 +99,18 @@ def novo_objeto_pasta_marcada():
     assert "(_nePastaMarcada() || base.sistema_codigo || '')" in tela, "o Novo não parte da pasta marcada"
     ini = tela.index("function _neTipoDoSistema(cod){"); corpo = tela[ini:tela.index("async function neExcluirFoto(){", ini)]
     assert "_eqsDoNo(cod)" in corpo and "cont[dom] * 2 > total" in corpo, "o tipo não sai dos objetos já cadastrados na pasta"
+
+
+@teste("Estrutura", "Enter pula para o próximo campo: um componente só, incluído nas telas de gestão; a nota repetida na OT traz a data")
+def enter_proximo_campo_e_data_da_nota():
+    # (23/12/2026) padrão do sistema para janelas e formulários — nenhuma tela reimplementa a regra
+    raiz = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    comp = open(os.path.join(raiz, "operacional", "static", "js", "garra-enter.js"), encoding="utf-8").read()
+    for trecho in ("window.GarraEnter", "e.defaultPrevented", "data-enter", "position === 'fixed'", "hasAttribute('onkeydown')"):
+        assert trecho in comp, "o componente do Enter perdeu a regra: " + trecho
+    for tela in ("manutencao/static/manutencao.html", "admin/admin-app.html", "compras/static/compras.html", "rh/static/rh.html"):
+        html = open(os.path.join(raiz, *tela.split("/")), encoding="utf-8").read()
+        igual(html.count("/operacional/static/js/garra-enter.js?v="), 1, "inclusão do componente em " + tela)
+    man = open(os.path.join(raiz, "manutencao", "static", "manutencao.html"), encoding="utf-8").read()
+    assert "function otSaidaDataDaNota(){" in man and "dt.dataset.puxada" in man, "Inserir peça deixou de puxar a data da nota já lançada"
+    assert 'id="tela-nova" data-enter="form"' in open(os.path.join(raiz, "compras", "static", "compras.html"), encoding="utf-8").read(), "a Nova OC perdeu a marca de formulário"
