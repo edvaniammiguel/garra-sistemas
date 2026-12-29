@@ -544,8 +544,11 @@ button:disabled, select:disabled, input:disabled, [aria-disabled=true] { cursor:
             Mural de Avisos
             <button class="btn btn-primary" style="padding:6px 14px;font-size:12px" onclick="abrirFormMural()">+ Novo aviso</button>
           <!-- (09/11/2026) Relatório mensal de confirmações (Alertas de Segurança Garra → PGR) -->
-          <span style="display:inline-flex;align-items:center;gap:0;white-space:nowrap"><select id="mural-rel-assunto" title="Qual assunto o relatório mensal mostra" style="padding:4px 6px;border:1.5px solid var(--border);border-radius:6px;font-size:12px"><option value="seguranca">Segurança</option><option value="empresa">Empresa</option><option value="todos">Todos os assuntos</option></select><!-- (01/12/2026) -->
-          <button class="btn-sm" onclick="muralRelatorioAbrir()" style="margin-left:6px" title="Relatório do mês: temas publicados, % de confirmação, pendentes — imprimir/PDF">📄 Relatório mensal</button></span>
+          <span style="display:inline-flex;align-items:center;gap:0;white-space:nowrap"><select id="mural-rel-assunto" title="Qual assunto o relatório mostra" style="padding:4px 6px;border:1.5px solid var(--border);border-radius:6px;font-size:12px"><option value="seguranca">Segurança</option><option value="empresa">Empresa</option><option value="todos">Todos os assuntos</option></select><!-- (01/12/2026) -->
+          <!-- (29/12/2026) Período no padrão do sistema (garra-periodo.js): o calendário substitui a pergunta "AAAA-MM". Vazio = mês atual. -->
+          <input type="text" id="mural-rel-periodo" data-periodo-de="mural-rel-de" data-periodo-ate="mural-rel-ate" placeholder="📅 Período (data da publicação)" aria-label="Período do relatório" title="Período do relatório — vazio = mês atual" style="margin-left:6px;padding:4px 8px;border:1.5px solid var(--border);border-radius:6px;font-size:12px;width:215px"/>
+          <input type="hidden" id="mural-rel-de"/><input type="hidden" id="mural-rel-ate"/>
+          <button class="btn-sm" onclick="muralRelatorioAbrir()" style="margin-left:6px" title="Relatório do período: temas publicados, % de confirmação, pendentes — imprimir/PDF">📄 Relatório</button></span>
           </div>
           <p style="font-size:13px;color:var(--muted);margin-bottom:16px">Avisos aparecem no painel do avatar de todos os colaboradores (ou filtrado por perfil).</p>
 
@@ -3087,15 +3090,21 @@ async function muralAudioEscolhido(file) {
 }
 // ── (09/11/2026) Relatório mensal — página imprimível (Ctrl+P → PDF) no padrão Garra ──
 async function muralRelatorioAbrir() {
-  const padrao = new Date(); padrao.setDate(1); padrao.setMonth(padrao.getMonth());
-  const mes = prompt('Mês do relatório (AAAA-MM):', padrao.toISOString().slice(0, 7));
-  if (!mes) return;
+  // (29/12/2026) O período vem do campo padrão (calendário); vazio = mês atual. Uma data só = aquele dia.
+  let de = (document.getElementById('mural-rel-de') || {}).value || '', ate = (document.getElementById('mural-rel-ate') || {}).value || '';
+  if (de && !ate) ate = de; if (ate && !de) de = ate;
+  const qsPer = de ? ('de=' + encodeURIComponent(de) + '&ate=' + encodeURIComponent(ate)) : '';
   let d;
   const assuntoRel = (document.getElementById('mural-rel-assunto') || {}).value || 'seguranca';   // (01/12/2026) segurança | empresa | todos
   const tituloRel = { seguranca: 'Alertas de Segurança', empresa: 'Comunicados da Empresa', todos: 'Mural — todos os assuntos' }[assuntoRel];
-  try { d = await apiFetch('/api/mural/relatorio?mes=' + encodeURIComponent(mes) + '&assunto=' + assuntoRel); } catch (e) { toast(e.message || 'Erro', 'error'); return; }
+  try { d = await apiFetch('/api/mural/relatorio?' + (qsPer ? qsPer + '&' : '') + 'assunto=' + assuntoRel); } catch (e) { toast(e.message || 'Erro', 'error'); return; }
   const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
-  const [ano, m] = d.mes.split('-'); const nomeMes = MESES[parseInt(m, 10) - 1] + ' de ' + ano;
+  const [ano, m] = d.mes.split('-');
+  // mês fechado (dia 1 ao último dia) aparece pelo nome; qualquer outro período, pelas datas
+  const _br = x => x.split('-').reverse().join('/');
+  const _ultDia = new Date(parseInt(ano, 10), parseInt(m, 10), 0).getDate();
+  const _mesCheio = !d.de || (d.de === d.mes + '-01' && d.ate === d.mes + '-' + String(_ultDia).padStart(2, '0'));
+  const nomeMes = _mesCheio ? (MESES[parseInt(m, 10) - 1] + ' de ' + ano) : (d.de === d.ate ? _br(d.de) : (_br(d.de) + ' a ' + _br(d.ate)));
   const esc = v => String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;');
   const fmt = iso => { const x = new Date(iso); return x.toLocaleDateString('pt-BR'); };
   const fmtH = iso => { const x = new Date(iso); return x.toLocaleDateString('pt-BR') + ' ' + x.toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'}); };
@@ -3119,8 +3128,8 @@ async function muralRelatorioAbrir() {
   <div class="cab"><div><div class="logo">GARRA <span>Terraplenagem e Caçambas</span></div><div class="sub">Sistema de Gestão Integrado · Mural</div></div>
     <div style="text-align:right"><h1>${esc(tituloRel)} — ${esc(nomeMes)}</h1><div class="sub">Registro de divulgação e confirmação de leitura${assuntoRel === 'seguranca' ? ' (evidência para PGR / NR-01)' : ''}</div></div></div>
   <div class="kpis"><div class="kpi"><b>${r.temas}</b><small>temas publicados</small></div><div class="kpi"><b>${r.pct_geral}%</b><small>confirmação geral (${r.confirmacoes} de ${r.publico_total})</small></div><div class="kpi"><b>${r.colaboradores_100}/${r.colaboradores}</b><small>colaboradores com 100%</small></div><div class="kpi"><b>${d.avisos.filter(a => a.pct === 100).length}</b><small>temas com 100% de leitura</small></div></div>
-  <h2>1. Temas publicados no mês</h2>
-  <table><tr><th>#</th><th>Data</th><th>Tema</th><th>Público</th><th class="c">Pessoas</th><th class="c">Confirmaram</th><th class="c">%</th><th>Ainda não confirmaram</th></tr>${linhasAvisos || '<tr><td colspan="8">Nenhum alerta com confirmação exigida neste mês.</td></tr>'}</table>
+  <h2>1. Temas publicados no período</h2>
+  <table><tr><th>#</th><th>Data</th><th>Tema</th><th>Público</th><th class="c">Pessoas</th><th class="c">Confirmaram</th><th class="c">%</th><th>Ainda não confirmaram</th></tr>${linhasAvisos || '<tr><td colspan="8">Nenhum alerta com confirmação exigida neste período.</td></tr>'}</table>
   <h2>2. Por colaborador</h2>
   <table><tr><th>Colaborador</th><th>Perfil</th><th class="c">Alertas recebidos</th><th class="c">Confirmou</th><th class="c">%</th></tr>${linhasPessoas || '<tr><td colspan="5">—</td></tr>'}</table>
   <h2>3. Detalhe das confirmações (login, data e hora)</h2>${detalhe || '<p>—</p>'}

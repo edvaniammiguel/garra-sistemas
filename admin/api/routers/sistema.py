@@ -4,7 +4,7 @@ DEBUG_KEY), Mural de Avisos e Manual do Colaborador (cartilha).
 Refatoração Fase 2 · Etapa 5 (04/07/2026).
 """
 import os, json, time
-from datetime import datetime
+from datetime import datetime, timedelta   # (29/12/2026) timedelta: período livre do relatório do Mural
 from typing import Optional
 from fastapi import APIRouter, Request, HTTPException, Depends, Body, Header
 from fastapi.responses import JSONResponse
@@ -318,7 +318,8 @@ async def mural_audio(request: Request, payload=Depends(verificar_mural_publicar
 
 
 @router.get("/api/mural/relatorio")
-async def mural_relatorio(mes: str = "", assunto: str = "seguranca", payload=Depends(verificar_mural_publicar)):
+async def mural_relatorio(mes: str = "", assunto: str = "seguranca", de: str = "", ate: str = "",
+                          payload=Depends(verificar_mural_publicar)):
     """(09/11/2026) Relatório mensal "Alertas de Segurança Garra": por aviso publicado no mês (com confirmação
     exigida) → público, confirmados, %, pendentes; resumo (temas, média, colaboradores com 100%). Vai para o PGR.
     (01/12/2026) assunto = seguranca (padrão, o do PGR) | empresa | todos. Entram também as perguntas Sim/Não e os
@@ -327,13 +328,30 @@ async def mural_relatorio(mes: str = "", assunto: str = "seguranca", payload=Dep
     assunto = (assunto or "seguranca").strip().lower()
     if assunto not in ("seguranca", "empresa", "todos"):
         raise HTTPException(status_code=400, detail="assunto inválido — use seguranca, empresa ou todos")
-    try:
-        ano, m = (mes or datetime.now().strftime("%Y-%m")).split("-")[:2]
-        ano, m = int(ano), int(m)
-    except Exception:
-        raise HTTPException(status_code=400, detail="mes inválido — use AAAA-MM")
-    ini = datetime(ano, m, 1)
-    fim = datetime(ano + (m // 12), (m % 12) + 1, 1)
+    # (29/12/2026) Período livre (de/ate, AAAA-MM-DD) vindo do campo de período padrão da tela; sem período,
+    # vale o mês (parâmetro antigo "mes", ou o mês corrente). O "ate" é inclusivo: conta o dia inteiro.
+    de, ate = (de or "").strip(), (ate or "").strip()
+    if de or ate:
+        try:
+            ini = datetime.strptime(de or ate, "%Y-%m-%d")
+            ult = datetime.strptime(ate or de, "%Y-%m-%d")
+        except Exception:
+            raise HTTPException(status_code=400, detail="Período inválido — use AAAA-MM-DD")
+        if ult < ini:
+            raise HTTPException(status_code=400, detail="Período inválido — a data final é anterior à inicial")
+        if (ult - ini).days > 366:
+            raise HTTPException(status_code=400, detail="Período muito longo — escolha até 1 ano")
+        fim = ult + timedelta(days=1)
+        ano, m = ini.year, ini.month
+    else:
+        try:
+            ano, m = (mes or datetime.now().strftime("%Y-%m")).split("-")[:2]
+            ano, m = int(ano), int(m)
+            ini = datetime(ano, m, 1)
+        except Exception:
+            raise HTTPException(status_code=400, detail="mes inválido — use AAAA-MM")
+        fim = datetime(ano + (m // 12), (m % 12) + 1, 1)
+        ult = fim - timedelta(days=1)
     rows = await ajard_query(
         """SELECT * FROM public.mural_avisos
             WHERE coalesce(exige_confirmacao,true) AND criado_em >= %s AND criado_em < %s
@@ -376,7 +394,7 @@ async def mural_relatorio(mes: str = "", assunto: str = "seguranca", payload=Dep
         pp["pct"] = round(100 * pp["confirmou"] / pp["total"]) if pp["total"] else 0
     tot_pub = sum(a["publico"] for a in avisos); tot_conf = sum(a["confirmados"] for a in avisos)
     return {
-        "mes": f"{ano:04d}-{m:02d}", "assunto": assunto, "gerado_em": datetime.now().isoformat(), "gerado_por": payload.get("nome", ""),
+        "mes": f"{ano:04d}-{m:02d}", "de": ini.strftime("%Y-%m-%d"), "ate": ult.strftime("%Y-%m-%d"), "assunto": assunto, "gerado_em": datetime.now().isoformat(), "gerado_por": payload.get("nome", ""),
         "resumo": {"temas": len(avisos), "publico_total": tot_pub, "confirmacoes": tot_conf,
                    "pct_geral": round(100 * tot_conf / tot_pub) if tot_pub else 0,
                    "colaboradores": len(pessoas), "colaboradores_100": sum(1 for pp in pessoas if pp["total"] and pp["confirmou"] == pp["total"])},

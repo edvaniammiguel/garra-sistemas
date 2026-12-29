@@ -163,6 +163,20 @@ def assunto_no_relatorio():
         assert {q, p, f"BAT aviso empresa {TAG}", f"BAT aviso seguranca {TAG}"} <= set(todos), "filtro Todos traz os dois assuntos"
         status(chamar("admin", "GET", f"/api/mural/relatorio?mes={mes}&assunto=xx"), 400, "assunto inválido no relatório")
         igual(next(a for a in status(chamar("admin", "GET", "/api/mural?todos=1"), 200, "lista de avisos") if a["id"] == a_emp)["assunto"], "empresa", "assunto volta na lista de avisos")
+        # (29/12/2026) período livre (campo de período padrão da tela): de/ate no lugar do mês
+        import datetime as _dt
+        d1, d2 = (_hoje() - _dt.timedelta(days=1)).isoformat(), (_hoje() + _dt.timedelta(days=1)).isoformat()
+        r = status(chamar("admin", "GET", f"/api/mural/relatorio?de={d1}&ate={d2}&assunto=todos"), 200, "relatório por período")
+        igual((r["de"], r["ate"]), (d1, d2), "o relatório devolve o período pedido")
+        assert f"BAT aviso empresa {TAG}" in {a["titulo"] for a in r["avisos"]}, "aviso de hoje entra no período que contém hoje"
+        r = status(chamar("admin", "GET", "/api/mural/relatorio?de=2020-01-01&ate=2020-01-31&assunto=todos"), 200, "período sem publicação")
+        igual((len(r["avisos"]), r["resumo"]["temas"]), (0, 0), "período antigo vem vazio")
+        igual(status(chamar("admin", "GET", "/api/mural/relatorio?de=2020-01-15&assunto=todos"), 200, "só a data inicial")["ate"], "2020-01-15", "uma data só = aquele dia")
+        status(chamar("admin", "GET", f"/api/mural/relatorio?de={d2}&ate={d1}"), 400, "data final antes da inicial")
+        status(chamar("admin", "GET", "/api/mural/relatorio?de=29/12/2026&ate=2026-12-30"), 400, "data em formato errado")
+        status(chamar("admin", "GET", "/api/mural/relatorio?de=2020-01-01&ate=2026-12-30"), 400, "período maior que 1 ano")
+        rm = status(chamar("admin", "GET", f"/api/mural/relatorio?mes={mes}"), 200, "sem período continua valendo o mês")
+        igual(rm["de"], mes + "-01", "mês: começa no dia 1")
     finally:
         sql("delete from public.mural_avisos where id = any($1::int[])", [a_emp, a_seg])
 

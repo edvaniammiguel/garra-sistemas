@@ -330,13 +330,20 @@ async function enviar(){
       document.getElementById('ok-txt').textContent = 'A equipe de manutenção recebeu e vai triar.';
       ex.style.display = 'none';
     }
+    pdLimpar();   // (29/12/2026) enviou com sucesso: o formulário já fica vazio, por qualquer caminho de volta (deu erro: o texto fica)
     tela('tela-ok');
   } catch(e){ toast('❌ ' + e.message, 'erro'); }
 }
-function novo(){
+// (29/12/2026) Limpeza única do formulário de pedido: antes só o botão "Novo pedido" limpava, e quem voltava por
+// outra aba encontrava o pedido anterior preenchido (risco de enviar em duplicidade).
+function pdLimpar(){
   document.getElementById('pd-desc').value = '';
-  const _b = document.getElementById('pd-eq-busca'); if (_b){ _b.value = ''; pdEqFiltrar(); document.getElementById('pd-eq').value = ''; }   // (20/11/2026) novo pedido: busca limpa
+  const _b = document.getElementById('pd-eq-busca'); if (_b){ _b.value = ''; pdEqFiltrar(); }   // (20/11/2026) novo pedido: busca limpa
+  document.getElementById('pd-eq').value = '';
   urg('normal');
+}
+function novo(){
+  pdLimpar();
   verAba('novo');
 }
 let AP_OT = null;
